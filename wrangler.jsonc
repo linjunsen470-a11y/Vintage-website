@@ -4,9 +4,35 @@
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-  "assets": { "binding": "ASSETS", "directory": ".open-next/assets" },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "binding": "ASSETS",
+    "directory": ".open-next/assets"
+  },
   "services": [
-    { "binding": "WORKER_SELF_REFERENCE", "service": "realism-thrift-global" }
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "realism-thrift-global"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "realism-thrift-db",
+      // Replace with your real D1 UUID from `wrangler d1 create realism-thrift-db`
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "realism-thrift-media"
+    }
   ]
-  // Add D1 binding DB and R2 binding MEDIA after provisioning.
 }
