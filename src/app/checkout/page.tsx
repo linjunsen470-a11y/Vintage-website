@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Secure Bale Checkout",
   description:
-    "Complete your factory-direct vintage bale reservation with door-to-door Air or Sea-Truck DDP pricing, mandatory WhatsApp pre-shipment video delivery, and Oceanpayment-ready checkout.",
+    "Complete your vintage bale order with ZIP-calculated delivery, transparent UK/EU VAT or US sales tax estimates, private pre-shipment video review, and Oceanpayment hosted checkout.",
   robots: { index: false, follow: false },
 };
 
@@ -37,6 +37,8 @@ export default async function CheckoutPage({
   const qtyParam = Number.parseInt(readSingleParam(params.qty) ?? "1", 10);
   const shipParam = readSingleParam(params.ship);
   const regionParam = readSingleParam(params.region);
+  const countryParam = readSingleParam(params.country)?.trim().toUpperCase();
+  const zipParam = readSingleParam(params.zip)?.trim();
   const returnedFromGateway = readSingleParam(params.returned) === "1";
   const returnedOrderNumber = readSingleParam(params.order)?.trim();
 
@@ -57,6 +59,8 @@ export default async function CheckoutPage({
       initialQuantity={initialQuantity}
       initialShipping={initialShipping}
       initialRegion={initialRegion}
+      initialCountryCode={countryParam}
+      initialPostalCode={zipParam}
       gatewayStatus={gatewayStatus}
       returnedFromGateway={returnedFromGateway}
       returnedOrderNumber={returnedOrderNumber}

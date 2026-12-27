@@ -44,8 +44,8 @@ function shippingMethodLabel(
   method: ApprovalPortalPayload["shippingMethod"]
 ): string {
   return method === "air_ddp"
-    ? "Air DDP Express (8–12 business days)"
-    : "Sea-Truck DDP (20–35 calendar days)";
+    ? "Express Delivery (8–12 business days after dispatch)"
+    : "Standard Delivery (20–35 days after dispatch)";
 }
 
 export function ApprovalPortalClient({
@@ -336,7 +336,7 @@ export function ApprovalPortalClient({
               {data.quantity === 1 ? "bale" : "bales"}
             </dd>
             <dd className="mt-0.5 font-measurement text-xs text-ink-muted">
-              Total DDP: {formatUsd(data.totalUsd)}
+              Order total: {formatUsd(data.totalUsd)}
             </dd>
           </div>
 
@@ -564,9 +564,8 @@ export function ApprovalPortalClient({
 
               <p className="mt-3 text-xs leading-relaxed text-ink-muted">
                 Review the floor-scale weight, garment grade, and flat-measured
-                US/EU sizing shown in the bench inspection above. Once approved,
-                your bale is strapped, sealed, and released to our DDP freight
-                forwarder.
+                US/EU sizing shown in the video above. Once approved, your bale
+                is packed, sealed, and handed to our carrier for delivery.
               </p>
 
               <form
@@ -614,19 +613,16 @@ export function ApprovalPortalClient({
                       htmlFor="confirm-inspection-checkbox"
                       className="cursor-pointer text-xs leading-relaxed text-ink"
                     >
-                      I confirm that I have inspected the verified scale weight (
+                      I have reviewed the inspection video for my order (
                       <span className="font-measurement font-medium">
-                        {scaleWeightDisplay}
+                        {data.skuCode} · {scaleWeightDisplay}
                       </span>
-                      ), garment grade, and flat-measured US/EU sizing for lot{" "}
-                      <span className="font-measurement font-medium">
-                        {data.skuCode}
-                      </span>
-                      , and I authorize irreversible dispatch under{" "}
+                      ) and approve the shown bale for shipment via{" "}
                       <span className="font-medium">
                         {shippingMethodLabel(data.shippingMethod)}
                       </span>
-                      .
+                      . This confirmation does not affect my statutory consumer
+                      rights.
                     </label>
                   </div>
 
@@ -644,8 +640,8 @@ export function ApprovalPortalClient({
                       id="confirm-inspection-note"
                       className="mt-2.5 pl-8 font-measurement text-[11px] text-ink-muted"
                     >
-                      Sign-off logs your UTC timestamp, IP address, and browser
-                      User-Agent as permanent dispatch evidence.
+                      Confirmation records your UTC timestamp, IP address, and
+                      browser User-Agent as dispatch verification evidence.
                     </p>
                   )}
                 </div>

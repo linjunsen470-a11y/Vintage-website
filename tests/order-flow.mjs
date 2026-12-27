@@ -69,10 +69,74 @@ try {
   assert.equal(pending.amountUsd, 505 + 12);
   await db.prepare("UPDATE orders SET created_at='2000-01-01' WHERE id=?").bind(pending.orderId).run();
   for(let i=0;i<2;i++) assert.equal((await request('products',200)).items.find(p=>p.slug===slug).stockCount,1);
+  // Verify 4-destination checkout summary == submitted order amount & USD currency consistency
+  await edit({ stockCount: 10, expectedStockCount: 1 });
+  const freshProduct = (await request('products', 200)).items.find((p) => p.slug === slug);
+  const regionAdj = { US: 0, EU: 12, UK: 15 };
+  for (const [country, region, zip, city] of [
+    ['US', 'US', '02108', 'Boston, MA'],
+    ['US', 'US', '99501', 'Anchorage, AK'],
+    ['GB', 'UK', 'E1 6RU', 'London'],
+    ['FR', 'EU', '75003', 'Paris'],
+  ]) {
+    const expectedTotalUsd = freshProduct.airDdpUsd + regionAdj[region];
+    const placed = await request('checkout', 201, {
+      ...buyer,
+      destinationCountry: country,
+      destinationRegion: region,
+      expectedTotalUsd,
+      shippingAddress: `100 Main St, ${city} ${zip}`,
+    });
+    assert.equal(placed.amountUsd, expectedTotalUsd);
+  }
   const inquiry = await request('bulk-inquiries',201,{contactName:'Test Buyer', email:buyer.buyerEmail,
     whatsapp:buyer.buyerWhatsapp, businessName:'Fixture',destinationCountry:'US',targetWeightKg:550,priorTrialOrderNumber:'unverified'});
   assert.equal(inquiry.estimatedCreditUsd,0);
-  console.log('PASS inventory, stale edits, evidence revisions, sign-off, expiry, credit');
+  const usQuote = await request('quote', 200, { countryCode: 'US', postalCode: '02108', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(usQuote.quote.currency, 'USD');
+  assert.equal(usQuote.quote.pricesIncludeTax, false);
+  assert.equal(usQuote.quote.postal.normalizedPostalCode, '02108');
+  assert.equal(usQuote.quote.postal.stateCode, 'MA');
+  assert.equal(usQuote.quote.taxAmountMinor, 0);
+  const vaQuote = await request('quote', 200, { countryCode: 'US', postalCode: '20190', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(vaQuote.quote.postal.stateCode, 'VA');
+  const txQuote = await request('quote', 200, { countryCode: 'US', postalCode: '73301', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(txQuote.quote.postal.stateCode, 'TX');
+  const nyIslandQuote = await request('quote', 200, { countryCode: 'US', postalCode: '06390', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(nyIslandQuote.quote.postal.stateCode, 'NY');
+  const ukQuote = await request('quote', 200, { countryCode: 'GB', postalCode: 'e16ru', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(ukQuote.quote.currency, 'GBP');
+  assert.equal(ukQuote.quote.pricesIncludeTax, true);
+  assert.equal(ukQuote.quote.postal.normalizedPostalCode, 'E1 6RU');
+  const euQuote = await request('quote', 200, { countryCode: 'FR', postalCode: '75003', speed: 'express', items: [{ slug, quantity: 1 }] });
+  assert.equal(euQuote.quote.currency, 'EUR');
+  assert.equal(euQuote.quote.pricesIncludeTax, true);
+  console.log('PASS inventory, stale edits, evidence revisions, sign-off, expiry, 4-market-checkout, credit, zip-quote');
 } finally {
   await worker.dispose();
+}
+// Verify COMMERCE_BACKEND=vendure with missing VENDURE_SHOP_API_URL fails closed (HTTP 503) in prod mode
+const misconfiguredWorker = new Miniflare(convertV4MiniflareOptions({
+  modules: true, modulesRoot: dirname(resolve(process.argv[2])), scriptPath: resolve(process.argv[2]), compatibilityDate: '2026-12-01',
+  compatibilityFlags: ['nodejs_compat'], outboundService: () => new Response(null, {status: 403}),
+  d1Databases: ['DB'], r2Buckets: ['MEDIA'],
+  bindings: { ALLOW_LOCAL_DEV_BYPASS: 'false', COMMERCE_BACKEND: 'vendure' },
+}));
+try {
+  const db2 = await misconfiguredWorker.getD1Database('DB');
+  for (const file of ['0000_initial', 'seed']) {
+    const sql = readFileSync('drizzle/' + file + '.sql', 'utf8').replace(/^--.*$/gm, '');
+    for (const statement of sql.split(/;\s*\n/).filter(s => s.trim())) {
+      await db2.prepare(statement.trim()).run();
+    }
+  }
+  const resp = await misconfiguredWorker.dispatchFetch('http://localhost/api/quote', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ countryCode: 'US', postalCode: '02108', speed: 'standard', items: [{ slug: 'heavyweight-90s-hoodies-trial-18kg', quantity: 1 }] }),
+  });
+  assert.equal(resp.status, 503, 'Expected 503 when COMMERCE_BACKEND=vendure lacks VENDURE_SHOP_API_URL');
+  console.log('PASS vendure-missing-url-503');
+} finally {
+  await misconfiguredWorker.dispose();
 }

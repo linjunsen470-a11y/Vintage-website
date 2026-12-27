@@ -10,6 +10,8 @@ export interface CheckoutDraft {
   quantity: number;
   shippingMethod: ShippingMethod;
   destinationRegion: DestinationRegion;
+  countryCode?: string;
+  postalCode?: string;
   updatedAt: string;
 }
 
@@ -50,11 +52,22 @@ export function parseCheckoutDraft(raw: string): CheckoutDraft | null {
       parsed.destinationRegion === "EU" || parsed.destinationRegion === "UK"
         ? parsed.destinationRegion
         : "US";
+    const countryCode =
+      typeof parsed.countryCode === "string" &&
+      /^[A-Z]{2}$/i.test(parsed.countryCode.trim())
+        ? parsed.countryCode.trim().toUpperCase()
+        : undefined;
+    const postalCode =
+      typeof parsed.postalCode === "string"
+        ? parsed.postalCode.trim().slice(0, 16)
+        : undefined;
     return {
       slug: parsed.slug,
       quantity,
       shippingMethod,
       destinationRegion,
+      countryCode,
+      postalCode,
       updatedAt:
         typeof parsed.updatedAt === "string"
           ? parsed.updatedAt
@@ -91,6 +104,8 @@ export function buildCheckoutHref(params: {
   quantity?: number;
   shippingMethod?: ShippingMethod;
   destinationRegion?: DestinationRegion;
+  countryCode?: string;
+  postalCode?: string;
 }): string {
   const search = new URLSearchParams();
   search.set("slug", params.slug);
@@ -102,6 +117,12 @@ export function buildCheckoutHref(params: {
   }
   if (params.destinationRegion) {
     search.set("region", params.destinationRegion);
+  }
+  if (params.countryCode) {
+    search.set("country", params.countryCode.toUpperCase());
+  }
+  if (params.postalCode && params.postalCode.trim()) {
+    search.set("zip", params.postalCode.trim());
   }
   return `/checkout?${search.toString()}`;
 }

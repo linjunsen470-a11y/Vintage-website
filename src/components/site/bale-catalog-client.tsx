@@ -85,8 +85,8 @@ export function BaleCatalogClient({
         <Link href="/guide">Size &amp; grade guide</Link>
       </div>
       <p>
-        One price per bale, including delivery and duties. Piece counts are
-        estimates.
+        Transparent all-in pricing per bale in USD with tracked US, UK &amp; EU
+        delivery. Piece counts are estimates.
       </p>
       <div className="filter-bar">
         <div>
@@ -116,19 +116,17 @@ export function BaleCatalogClient({
             value={region}
             onChange={(e) => setRegion(e.target.value as DestinationRegion)}
           >
-            {["US", "UK", "EU"].map((r) => (
-              <option value={r} key={r}>
-                Ship to {r}
-              </option>
-            ))}
+            <option value="US">Deliver to United States</option>
+            <option value="UK">Deliver to United Kingdom</option>
+            <option value="EU">Deliver to European Union</option>
           </select>
           <select
             aria-label="Delivery"
             value={shipping}
             onChange={(e) => setShipping(e.target.value as ShippingMethod)}
           >
-            <option value="sea_truck_ddp">Sea-Truck</option>
-            <option value="air_ddp">Air</option>
+            <option value="sea_truck_ddp">Standard Delivery</option>
+            <option value="air_ddp">Express Delivery</option>
           </select>
           <select
             aria-label="Sort by"
@@ -142,7 +140,8 @@ export function BaleCatalogClient({
         </div>
       </div>
       <div className="results" aria-live="polite">
-        {matches.length} {matches.length === 1 ? "result" : "results"} · USD
+        {matches.length} {matches.length === 1 ? "result" : "results"} · USD (
+        {region})
         {(category !== "all" || tier !== "all" || query || savedOnly) && (
           <Link
             href="/bales"

@@ -44,8 +44,8 @@ export function SiteFooter() {
       <div className="border-t border-white/15">
         <div className="mx-auto flex w-[min(91%,1400px)] flex-col gap-4 py-6 text-xs text-white/80 sm:flex-row sm:items-center sm:justify-between">
           <p className="font-measurement">
-            © {new Date().getFullYear()} realismthriftglobal.com · Delivery &amp;
-            duties included · Pre-shipment video sign-off
+            © {new Date().getFullYear()} realismthriftglobal.com · Pre-shipment
+            video review · Tracked US, UK &amp; EU delivery
           </p>
           <PaymentBadges
             size="sm"

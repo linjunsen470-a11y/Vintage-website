@@ -49,6 +49,12 @@ interface AppCloudflareBindings {
   ALLOW_MOCK_PAYMENTS?: string;
   MOCK_WEBHOOK_SECRET?: string;
   CHECKOUT_RESERVATION_TTL_MINUTES?: string;
+  COMMERCE_BACKEND?: string;
+  VENDURE_SHOP_API_URL?: string;
+  FX_RATE_GBP?: string;
+  FX_RATE_EUR?: string;
+  FX_BUFFER_PERCENT?: string;
+  US_SALES_TAX_NEXUS_STATES?: string;
 }
 
 export type StorageMode = "d1" | "fallback";
@@ -103,6 +109,12 @@ export interface RuntimeEnv {
   ALLOW_MOCK_PAYMENTS?: string;
   MOCK_WEBHOOK_SECRET?: string;
   CHECKOUT_RESERVATION_TTL_MINUTES: number;
+  COMMERCE_BACKEND?: string;
+  VENDURE_SHOP_API_URL?: string;
+  FX_RATE_GBP?: string;
+  FX_RATE_EUR?: string;
+  FX_BUFFER_PERCENT?: string;
+  US_SALES_TAX_NEXUS_STATES?: string;
 }
 
 export interface ProductMetadata {
@@ -302,6 +314,15 @@ export async function getCfEnv(): Promise<RuntimeEnv> {
     ALLOW_MOCK_PAYMENTS: readStringVar(cfEnv, "ALLOW_MOCK_PAYMENTS"),
     MOCK_WEBHOOK_SECRET: readStringVar(cfEnv, "MOCK_WEBHOOK_SECRET"),
     CHECKOUT_RESERVATION_TTL_MINUTES: reservationTtlMinutes,
+    COMMERCE_BACKEND: readStringVar(cfEnv, "COMMERCE_BACKEND"),
+    VENDURE_SHOP_API_URL: readStringVar(cfEnv, "VENDURE_SHOP_API_URL"),
+    FX_RATE_GBP: readStringVar(cfEnv, "FX_RATE_GBP"),
+    FX_RATE_EUR: readStringVar(cfEnv, "FX_RATE_EUR"),
+    FX_BUFFER_PERCENT: readStringVar(cfEnv, "FX_BUFFER_PERCENT"),
+    US_SALES_TAX_NEXUS_STATES: readStringVar(
+      cfEnv,
+      "US_SALES_TAX_NEXUS_STATES"
+    ),
   };
 }
 
