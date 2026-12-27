@@ -14,11 +14,36 @@ export {
   computeOceanpaymentWebhookSignValue,
 } from "./oceanpayment";
 
+export function isOceanpaymentUrlConsistent(env: RuntimeEnv): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(env.OCEANPAYMENT_API_URL);
+  } catch {
+    return false;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname.toLowerCase();
+  const isKnownSandboxUrl =
+    host.startsWith("test-") || path.includes("/test");
+  const isKnownProductionUrl =
+    host === "secure.oceanpayment.com" && !path.includes("/test");
+
+  if (env.OCEANPAYMENT_ENV === "sandbox" && isKnownProductionUrl) {
+    return false;
+  }
+  if (env.OCEANPAYMENT_ENV === "production" && isKnownSandboxUrl) {
+    return false;
+  }
+  return parsed.protocol === "https:";
+}
+
 export function isOceanpaymentConfigured(env: RuntimeEnv): boolean {
   return Boolean(
     env.OCEANPAYMENT_ACCOUNT &&
       env.OCEANPAYMENT_TERMINAL &&
-      env.OCEANPAYMENT_SECURE_CODE
+      env.OCEANPAYMENT_SECURE_CODE &&
+      isOceanpaymentUrlConsistent(env)
   );
 }
 
@@ -40,16 +65,24 @@ export interface CheckoutGatewayStatus {
   mode: "oceanpayment" | "mock" | "unconfigured";
   oceanpaymentReady: boolean;
   oceanpaymentEnv: "sandbox" | "production";
+  configMismatch: boolean;
 }
 
 export function getCheckoutGatewayStatus(
   env: RuntimeEnv
 ): CheckoutGatewayStatus {
+  const hasCredentials = Boolean(
+    env.OCEANPAYMENT_ACCOUNT &&
+      env.OCEANPAYMENT_TERMINAL &&
+      env.OCEANPAYMENT_SECURE_CODE
+  );
+  const configMismatch = hasCredentials && !isOceanpaymentUrlConsistent(env);
   const provider = getPaymentProvider(env);
   return {
     mode: provider ? provider.name : "unconfigured",
     oceanpaymentReady: isOceanpaymentConfigured(env),
     oceanpaymentEnv: env.OCEANPAYMENT_ENV ?? "sandbox",
+    configMismatch,
   };
 }
 

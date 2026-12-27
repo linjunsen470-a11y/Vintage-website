@@ -55,7 +55,44 @@ export interface ShopifyCheckoutClientProps {
   initialRegion?: DestinationRegion;
   gatewayStatus: CheckoutGatewayStatus;
   hasExplicitQuerySlug: boolean;
+  returnedFromGateway?: boolean;
+  returnedOrderNumber?: string;
 }
+
+interface DeliveryCountryOption {
+  code: string;
+  name: string;
+  region: DestinationRegion;
+}
+
+const DELIVERY_COUNTRIES: DeliveryCountryOption[] = [
+  { code: "US", name: "United States", region: "US" },
+  { code: "GB", name: "United Kingdom", region: "UK" },
+  { code: "DE", name: "Germany", region: "EU" },
+  { code: "FR", name: "France", region: "EU" },
+  { code: "IT", name: "Italy", region: "EU" },
+  { code: "NL", name: "Netherlands", region: "EU" },
+  { code: "ES", name: "Spain", region: "EU" },
+  { code: "BE", name: "Belgium", region: "EU" },
+  { code: "AT", name: "Austria", region: "EU" },
+  { code: "SE", name: "Sweden", region: "EU" },
+  { code: "PL", name: "Poland", region: "EU" },
+  { code: "IE", name: "Ireland", region: "EU" },
+  { code: "PT", name: "Portugal", region: "EU" },
+  { code: "DK", name: "Denmark", region: "EU" },
+  { code: "FI", name: "Finland", region: "EU" },
+  { code: "CZ", name: "Czechia", region: "EU" },
+  { code: "GR", name: "Greece", region: "EU" },
+  { code: "HU", name: "Hungary", region: "EU" },
+  { code: "RO", name: "Romania", region: "EU" },
+  { code: "LU", name: "Luxembourg", region: "EU" },
+];
+
+const DEFAULT_COUNTRY_BY_REGION: Record<DestinationRegion, string> = {
+  US: "US",
+  UK: "GB",
+  EU: "DE",
+};
 
 interface CheckoutFormValues {
   buyerEmail: string;
@@ -68,9 +105,6 @@ interface CheckoutFormValues {
   stateRegion: string;
   postalCode: string;
   notes: string;
-  billingSameAsShipping: boolean;
-  billingName: string;
-  billingAddress: string;
 }
 
 type RequiredFieldKey =
@@ -83,10 +117,10 @@ type RequiredFieldKey =
 
 type FieldErrors = Partial<Record<RequiredFieldKey, string>>;
 
-const REGIONS: { code: DestinationRegion; label: string; countryExample: string }[] = [
-  { code: "US", label: "United States", countryExample: "United States" },
-  { code: "EU", label: "European Union", countryExample: "Germany / EU" },
-  { code: "UK", label: "United Kingdom", countryExample: "United Kingdom" },
+const REGIONS: { code: DestinationRegion; label: string }[] = [
+  { code: "US", label: "United States" },
+  { code: "EU", label: "European Union" },
+  { code: "UK", label: "United Kingdom" },
 ];
 
 const INITIAL_FORM: CheckoutFormValues = {
@@ -100,15 +134,9 @@ const INITIAL_FORM: CheckoutFormValues = {
   stateRegion: "",
   postalCode: "",
   notes: "",
-  billingSameAsShipping: true,
-  billingName: "",
-  billingAddress: "",
 };
 
-const FIELD_META: Record<
-  RequiredFieldKey,
-  { id: string; label: string }
-> = {
+const FIELD_META: Record<RequiredFieldKey, { id: string; label: string }> = {
   buyerEmail: { id: "checkout-email", label: "Email address" },
   buyerWhatsapp: { id: "checkout-whatsapp", label: "WhatsApp number" },
   buyerName: { id: "checkout-name", label: "Full name" },
@@ -155,19 +183,23 @@ function validateField(name: RequiredFieldKey, value: string): string | null {
   }
 }
 
+function getCountryOption(code: string): DeliveryCountryOption {
+  return (
+    DELIVERY_COUNTRIES.find((c) => c.code === code) ?? DELIVERY_COUNTRIES[0]
+  );
+}
+
 function composeShippingAddress(
   values: CheckoutFormValues,
-  region: DestinationRegion
+  country: DeliveryCountryOption
 ): string {
-  const regionLabel =
-    REGIONS.find((r) => r.code === region)?.label ?? "United States";
   const parts = [
     values.addressLine1.trim(),
     values.addressLine2.trim(),
     [values.city.trim(), values.stateRegion.trim(), values.postalCode.trim()]
       .filter(Boolean)
       .join(", "),
-    regionLabel,
+    country.name,
   ].filter(Boolean);
   return parts.join(", ");
 }
@@ -180,6 +212,8 @@ export function ShopifyCheckoutClient({
   initialRegion = "US",
   gatewayStatus,
   hasExplicitQuerySlug,
+  returnedFromGateway = false,
+  returnedOrderNumber,
 }: ShopifyCheckoutClientProps) {
   const preview = process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true";
 
@@ -211,8 +245,9 @@ export function ShopifyCheckoutClient({
   );
   const [shippingOverride, setShippingOverride] =
     React.useState<ShippingMethod | null>(null);
-  const [regionOverride, setRegionOverride] =
-    React.useState<DestinationRegion | null>(null);
+  const [countryCodeOverride, setCountryCodeOverride] = React.useState<
+    string | null
+  >(null);
 
   const selectedSlug =
     selectedSlugOverride ?? validDraft?.slug ?? defaultProduct?.slug ?? "";
@@ -222,14 +257,18 @@ export function ShopifyCheckoutClient({
     Math.max(1, Math.min(10, initialQuantity));
   const shippingMethod: ShippingMethod =
     shippingOverride ?? validDraft?.shippingMethod ?? initialShipping;
-  const destinationRegion: DestinationRegion =
-    regionOverride ?? validDraft?.destinationRegion ?? initialRegion;
 
-  const setSelectedSlug = (next: string) => setSelectedSlugOverride(next);
-  const setQuantity = (next: number) => setQuantityOverride(next);
-  const setShippingMethod = (next: ShippingMethod) => setShippingOverride(next);
-  const setDestinationRegion = (next: DestinationRegion) =>
-    setRegionOverride(next);
+  const baseRegion: DestinationRegion =
+    validDraft?.destinationRegion ?? initialRegion;
+  const activeCountryCode =
+    countryCodeOverride ?? DEFAULT_COUNTRY_BY_REGION[baseRegion];
+  const activeCountry = getCountryOption(activeCountryCode);
+  const destinationRegion: DestinationRegion = activeCountry.region;
+
+  const handleSelectRegion = (nextRegion: DestinationRegion) => {
+    if (activeCountry.region === nextRegion) return;
+    setCountryCodeOverride(DEFAULT_COUNTRY_BY_REGION[nextRegion]);
+  };
 
   const [productOverrides, setProductOverrides] = React.useState<
     Record<string, BaleProduct>
@@ -246,7 +285,7 @@ export function ShopifyCheckoutClient({
         selectedSlugOverride === null &&
         quantityOverride === null &&
         shippingOverride === null &&
-        regionOverride === null)
+        countryCodeOverride === null)
     ) {
       return;
     }
@@ -265,17 +304,14 @@ export function ShopifyCheckoutClient({
     selectedSlugOverride,
     quantityOverride,
     shippingOverride,
-    regionOverride,
+    countryCodeOverride,
   ]);
 
   const liveProduct = React.useMemo(() => {
     if (selectedSlug && productOverrides[selectedSlug]) {
       return productOverrides[selectedSlug];
     }
-    return (
-      products.find((p) => p.slug === selectedSlug) ??
-      defaultProduct
-    );
+    return products.find((p) => p.slug === selectedSlug) ?? defaultProduct;
   }, [selectedSlug, productOverrides, products, defaultProduct]);
 
   const [values, setValues] = React.useState<CheckoutFormValues>(INITIAL_FORM);
@@ -295,6 +331,7 @@ export function ShopifyCheckoutClient({
     quantity: number;
     shippingMethod: ShippingMethod;
     destinationRegion: DestinationRegion;
+    countryName: string;
     shippingAddress: string;
     buyerName: string;
     buyerEmail: string;
@@ -303,7 +340,6 @@ export function ShopifyCheckoutClient({
     totalWeightKg: number;
   } | null>(null);
 
-  // Shopify-style trial credit / code box
   const [creditCode, setCreditCode] = React.useState("");
   const [creditMessage, setCreditMessage] = React.useState<string | null>(null);
 
@@ -333,6 +369,10 @@ export function ShopifyCheckoutClient({
   const effectiveQuantity = Math.min(quantity, maxOrderableQuantity);
   const isOutOfStock = liveProduct.stockCount <= 0;
   const isPaused = liveProduct.active === false;
+  const checkoutUnavailable =
+    preview ||
+    gatewayStatus.mode === "unconfigured" ||
+    gatewayStatus.configMismatch;
 
   const calc = calculateDdpPricing(
     liveProduct,
@@ -356,16 +396,29 @@ export function ShopifyCheckoutClient({
     REGION_FREIGHT_ADJUSTMENT_USD[destinationRegion] * effectiveQuantity;
   const baseBaleSubtotalUsd = calc.subtotalUsd - regionAdjustmentTotal;
 
+  const gatewayBadgeLabel = gatewayStatus.configMismatch
+    ? "Gateway Config Mismatch (Blocked)"
+    : gatewayStatus.mode === "oceanpayment" && gatewayStatus.oceanpaymentReady
+      ? gatewayStatus.oceanpaymentEnv === "production"
+        ? "Oceanpayment Live Hosted Terminal"
+        : "Oceanpayment Sandbox Terminal"
+      : gatewayStatus.mode === "mock"
+        ? "Demo Reservation Mode (No Card Charged)"
+        : "Preview / Inquiry-Only Mode";
+
+  const paymentBadgesCaption =
+    gatewayStatus.mode === "oceanpayment" && gatewayStatus.oceanpaymentReady
+      ? gatewayStatus.oceanpaymentEnv === "production"
+        ? "Hosted checkout routed via Oceanpayment"
+        : "Oceanpayment sandbox mode · Test cards only"
+      : "Planned card & wallet methods via Oceanpayment (demo preview — live payment disabled)";
+
   const handleFieldChange = (
     field: keyof CheckoutFormValues,
-    nextValue: string | boolean
+    nextValue: string
   ) => {
     setValues((prev) => ({ ...prev, [field]: nextValue }));
-    if (
-      typeof nextValue === "string" &&
-      field in FIELD_META &&
-      fieldErrors[field as RequiredFieldKey]
-    ) {
+    if (field in FIELD_META && fieldErrors[field as RequiredFieldKey]) {
       const nextErr = validateField(field as RequiredFieldKey, nextValue);
       setFieldErrors((prev) => {
         const copy = { ...prev };
@@ -378,7 +431,6 @@ export function ShopifyCheckoutClient({
   };
 
   const handleFieldBlur = (field: RequiredFieldKey) => {
-    // Only validate on blur if user entered something (avoid premature errors on untouched tab-through)
     if (values[field].trim() === "" && !touched[field]) {
       return;
     }
@@ -407,7 +459,7 @@ export function ShopifyCheckoutClient({
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || preview || isOutOfStock || isPaused) return;
+    if (submitting || checkoutUnavailable || isOutOfStock || isPaused) return;
 
     const requiredKeys: RequiredFieldKey[] = [
       "buyerEmail",
@@ -446,12 +498,9 @@ export function ShopifyCheckoutClient({
     setSubmitError(null);
     setPriceUpdatedNotice(null);
 
-    const shippingAddress = composeShippingAddress(values, destinationRegion);
+    const shippingAddress = composeShippingAddress(values, activeCountry);
     const composedNotes = [
       values.notes.trim(),
-      !values.billingSameAsShipping && values.billingAddress.trim()
-        ? `Billing: ${values.billingName.trim() ? `${values.billingName.trim()} — ` : ""}${values.billingAddress.trim()}`
-        : "",
       creditCode.trim() ? `Ref/Credit code: ${creditCode.trim()}` : "",
     ]
       .filter(Boolean)
@@ -462,6 +511,7 @@ export function ShopifyCheckoutClient({
       quantity: effectiveQuantity,
       shippingMethod,
       destinationRegion,
+      destinationCountry: activeCountry.code,
       expectedTotalUsd: calc.subtotalUsd,
       buyerName: values.buyerName.trim(),
       buyerEmail: values.buyerEmail.trim(),
@@ -535,6 +585,7 @@ export function ShopifyCheckoutClient({
         quantity: effectiveQuantity,
         shippingMethod,
         destinationRegion,
+        countryName: activeCountry.name,
         shippingAddress,
         buyerName: values.buyerName.trim(),
         buyerEmail: values.buyerEmail.trim(),
@@ -559,7 +610,7 @@ export function ShopifyCheckoutClient({
   };
 
   const whatsappHelpUrl = buildWhatsAppUrl(
-    `Hi Realism Thrift Global, I am at checkout for ${effectiveQuantity}x ${liveProduct.title} (${liveProduct.skuCode}, ${calc.totalWeightKg} kg, ${shippingMethod === "air_ddp" ? "Air DDP" : "Sea-Truck DDP"} to ${destinationRegion}).`
+    `Hi RealismThrift Global, I am at checkout for ${effectiveQuantity}x ${liveProduct.title} (${liveProduct.skuCode}, ${calc.totalWeightKg} kg, ${shippingMethod === "air_ddp" ? "Air DDP" : "Sea-Truck DDP"} to ${activeCountry.name}).`
   );
 
   const errorEntries = (
@@ -620,7 +671,7 @@ export function ShopifyCheckoutClient({
           </div>
         </div>
 
-        {/* Inline Quantity Stepper & SKU Switcher (only before confirmation) */}
+        {/* Inline Quantity Stepper & SKU Switcher */}
         {!confirmation ? (
           <div className="grid gap-3 border-t border-rule pt-4 sm:grid-cols-12">
             <div className="sm:col-span-8">
@@ -628,14 +679,14 @@ export function ShopifyCheckoutClient({
                 htmlFor="checkout-sku-select"
                 className="block text-[11px] font-medium text-ink-muted"
               >
-                Selected export bale
+                Selected vintage bale
               </label>
               <select
                 id="checkout-sku-select"
                 value={liveProduct.slug}
                 onChange={(e) => {
-                  setSelectedSlug(e.target.value);
-                  setQuantity(1);
+                  setSelectedSlugOverride(e.target.value);
+                  setQuantityOverride(1);
                   setPriceUpdatedNotice(null);
                 }}
                 className="mt-1 h-10 w-full rounded-[2px] border border-rule bg-paper-ledger px-2.5 text-xs text-ink focus-visible:outline-2 focus-visible:outline-forest"
@@ -665,7 +716,9 @@ export function ShopifyCheckoutClient({
                   type="button"
                   aria-label="Decrease bale quantity"
                   disabled={effectiveQuantity <= 1}
-                  onClick={() => setQuantity(Math.max(1, effectiveQuantity - 1))}
+                  onClick={() =>
+                    setQuantityOverride(Math.max(1, effectiveQuantity - 1))
+                  }
                   className="inline-flex h-full w-9 items-center justify-center border-r border-rule text-ink hover:bg-paper disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                 >
                   <Minus className="size-3.5" aria-hidden="true" />
@@ -682,7 +735,7 @@ export function ShopifyCheckoutClient({
                     effectiveQuantity >= maxOrderableQuantity
                   }
                   onClick={() =>
-                    setQuantity(
+                    setQuantityOverride(
                       Math.min(maxOrderableQuantity, effectiveQuantity + 1)
                     )
                   }
@@ -696,7 +749,7 @@ export function ShopifyCheckoutClient({
         ) : null}
       </div>
 
-      {/* Shopify-style Credit / Reference Code Box */}
+      {/* Shopify-style Trial Reference Box */}
       {!confirmation ? (
         <div className="border-t border-rule pt-5">
           <label
@@ -748,7 +801,7 @@ export function ShopifyCheckoutClient({
 
         <div className="flex items-center justify-between gap-3">
           <dt className="text-ink-muted">
-            Destination freight ({destinationRegion})
+            DDP zone ({activeCountry.name} · {destinationRegion})
           </dt>
           <dd className="font-measurement font-medium text-ink">
             {regionAdjustmentTotal === 0
@@ -808,23 +861,23 @@ export function ShopifyCheckoutClient({
       {calc.totalWeightKg >= 200 ? (
         <div className="rounded-[2px] border border-forest bg-paper-ledger p-3.5 text-xs text-ink">
           <p className="font-semibold text-forest">
-            Your order reaches {calc.totalWeightKg} kg — factory bulk tier
+            Your order reaches {calc.totalWeightKg} kg — wholesale volume
           </p>
           <p className="mt-1 text-ink-muted">
-            Qualifies for custom pallet/container rates and trial credit review
-            on{" "}
+            Qualifies for custom pallet/container pricing and trial credit
+            verification on{" "}
             <Link
               href="/bulk"
               className="font-medium text-forest underline underline-offset-2"
             >
-              200 kg+ Bulk Orders
+              200 kg+ Wholesale
             </Link>
             .
           </p>
         </div>
       ) : null}
 
-      {/* Guarantee & Payment Badges */}
+      {/* Video Guarantee & Payment Badges */}
       <div className="space-y-4 border-t border-rule pt-5">
         <div className="flex items-start gap-2.5 text-xs leading-relaxed text-ink-muted">
           <Video
@@ -840,35 +893,44 @@ export function ShopifyCheckoutClient({
           </p>
         </div>
 
-        <PaymentBadges size="sm" showOceanpaymentNote />
+        <PaymentBadges
+          size="sm"
+          showOceanpaymentNote
+          caption={paymentBadgesCaption}
+        />
       </div>
     </div>
   );
 
   return (
     <div className="flex min-h-dvh flex-col bg-paper text-ink">
-      {/* Minimal Distraction-Free Shopify-Style Checkout Header */}
+      {/* Distraction-Free Checkout Header Harmonized with RealismThrift Global Retail */}
       <header className="border-b border-rule bg-paper-ledger">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
           <Link
             href="/"
-            className="group flex flex-col focus-visible:outline-2 focus-visible:outline-forest"
+            className="wordmark focus-visible:outline-2 focus-visible:outline-forest"
           >
-            <span className="font-serif text-xl font-medium tracking-tight text-ink sm:text-2xl">
-              Realism Thrift Global
-            </span>
-            <span className="font-measurement text-[11px] text-ink-muted">
-              Guangzhou Direct Export · Secure Bale Checkout
+            <Image
+              src="/realism/mark.webp"
+              width={36}
+              height={36}
+              alt=""
+              priority
+            />
+            <span>
+              RealismThrift
+              <small>GLOBAL RETAIL · CHECKOUT</small>
             </span>
           </Link>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <span className="hidden items-center gap-1.5 font-measurement text-xs text-forest sm:inline-flex">
               <Lock className="size-3.5" aria-hidden="true" />
-              <span>SSL Encrypted</span>
+              <span>Secure Checkout</span>
             </span>
             <Link
-              href={`/bales/${liveProduct.slug}`}
+              href={`/bales/${liveProduct.slug}?region=${destinationRegion}&ship=${shippingMethod}`}
               className="inline-flex min-h-10 items-center gap-1.5 rounded-[2px] border border-rule bg-paper px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink hover:text-forest"
             >
               <ArrowLeft className="size-3.5" aria-hidden="true" />
@@ -878,7 +940,7 @@ export function ShopifyCheckoutClient({
         </div>
       </header>
 
-      {/* Mobile Collapsible Order Summary Bar (Shopify signature mobile pattern) */}
+      {/* Mobile Collapsible Order Summary Bar (Native <details>/<summary>) */}
       <div className="border-b border-rule bg-paper-raised lg:hidden">
         <details className="checkout-summary-accordion mx-auto max-w-6xl">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 text-sm font-medium text-ink select-none sm:px-6">
@@ -887,7 +949,10 @@ export function ShopifyCheckoutClient({
                 className="checkout-summary-chevron size-4 transition-transform duration-200"
                 aria-hidden="true"
               />
-              <span>Order summary ({effectiveQuantity} bale{effectiveQuantity > 1 ? "s" : ""})</span>
+              <span>
+                Order summary ({effectiveQuantity} bale
+                {effectiveQuantity > 1 ? "s" : ""})
+              </span>
             </span>
             <span className="font-measurement text-base font-semibold text-ink">
               {formatUsd(calc.subtotalUsd)}
@@ -910,7 +975,7 @@ export function ShopifyCheckoutClient({
               className="mb-7 flex flex-wrap items-center gap-1.5 font-measurement text-xs text-ink-muted"
             >
               <Link href="/bales" className="hover:text-forest">
-                Catalog
+                Shop
               </Link>
               <ChevronRight className="size-3.5" aria-hidden="true" />
               <span
@@ -938,6 +1003,25 @@ export function ShopifyCheckoutClient({
               </span>
             </nav>
 
+            {/* Safe Gateway Return Banner (non-secret backUrl from Oceanpayment) */}
+            {returnedFromGateway && !confirmation ? (
+              <div
+                role="status"
+                className="mb-6 rounded-[2px] border border-forest bg-forest-soft/75 p-4 text-sm text-ink"
+              >
+                <p className="font-semibold text-forest">
+                  Payment return received
+                  {returnedOrderNumber ? ` · Order ${returnedOrderNumber}` : ""}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                  Payment status is confirmed asynchronously via webhook. Your
+                  private pre-shipment inspection video link is sent directly to
+                  your WhatsApp and email once your bale is filmed on the floor
+                  scale.
+                </p>
+              </div>
+            ) : null}
+
             {confirmation && submittedSnapshot ? (
               /* Shopify-Style Order Confirmation View */
               <div
@@ -957,28 +1041,32 @@ export function ShopifyCheckoutClient({
                       Thank you, {submittedSnapshot.buyerName}.
                     </h1>
                     <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">
-                      Your export bale lot is reserved on our Guangzhou floor.
-                      Next, our bench team films your uncut rack pull and scale
-                      check and sends the private sign-off link to your WhatsApp
-                      and email.
+                      Your vintage bale lot is reserved on our Guangzhou floor.
+                      Next, our sorting team films your uncut rack pull and
+                      floor-scale check and sends your private sign-off link to
+                      WhatsApp and email.
                     </p>
                   </div>
                 </div>
 
-                {/* Oceanpayment Live Hosted Handoff (active once Oceanpayment env vars are configured) */}
+                {/* Oceanpayment Live Hosted Handoff (only active when Oceanpayment credentials & URL match) */}
                 {confirmation.provider === "oceanpayment" &&
                 confirmation.gatewayActionUrl &&
                 confirmation.gatewayFormFields ? (
                   <div className="rounded-[2px] border border-forest bg-forest-soft/60 p-5">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="font-serif text-xl font-medium text-ink">
                         Complete payment on Oceanpayment
                       </h2>
-                      <Badge variant="forest">PCI-DSS Hosted</Badge>
+                      <Badge variant="forest">
+                        {gatewayStatus.oceanpaymentEnv === "production"
+                          ? "Hosted Terminal"
+                          : "Sandbox Terminal"}
+                      </Badge>
                     </div>
                     <p className="mt-2 text-sm text-ink-muted">
-                      Your order is awaiting card settlement. Continue to
-                      Oceanpayment’s encrypted terminal to authorize{" "}
+                      Your order is awaiting payment authorization. Continue to
+                      Oceanpayment’s hosted checkout page to authorize{" "}
                       <span className="font-measurement font-semibold text-ink">
                         {formatUsd(confirmation.amountUsd)}
                       </span>
@@ -999,10 +1087,15 @@ export function ShopifyCheckoutClient({
                           />
                         )
                       )}
-                      <Button type="submit" size="lg" className="w-full sm:w-auto">
+                      <Button
+                        type="submit"
+                        size="lg"
+                        className="w-full sm:w-auto"
+                      >
                         <Lock className="size-4" aria-hidden="true" />
                         <span>
-                          Continue to Oceanpayment ({formatUsd(confirmation.amountUsd)})
+                          Continue to Oceanpayment (
+                          {formatUsd(confirmation.amountUsd)})
                         </span>
                       </Button>
                     </form>
@@ -1011,22 +1104,22 @@ export function ShopifyCheckoutClient({
                   <div className="rounded-[2px] border border-rule bg-paper-ledger p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="font-serif text-xl font-medium text-ink">
-                        Reservation confirmed (Sandbox / Pre-Gateway Mode)
+                        Demo reservation confirmed (No live card charged)
                       </h2>
                       <Badge variant="default">
                         {confirmation.status.replaceAll("_", " ")}
                       </Badge>
                     </div>
                     <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-                      Live Oceanpayment card capture is currently staged via
-                      environment configuration. No live card charge was taken;
-                      your lot reservation and private video approval portal are
-                      ready below.
+                      Online payment is currently running in simulated/demo
+                      reservation mode while Oceanpayment merchant onboarding is
+                      staged. No card was charged; your reservation and private
+                      video approval portal are ready below.
                     </p>
                   </div>
                 )}
 
-                {/* Order Details Box (Shopify confirmation style) */}
+                {/* Order Details Summary */}
                 <section className="rounded-[2px] border border-rule bg-paper-ledger p-5">
                   <h2 className="font-serif text-lg font-medium text-ink">
                     Order details
@@ -1045,13 +1138,13 @@ export function ShopifyCheckoutClient({
                     </div>
                     <div>
                       <dt className="text-xs font-medium text-ink-muted">
-                        Payment gateway
+                        Payment method
                       </dt>
                       <dd className="mt-1 text-ink">
                         <p>
                           {confirmation.provider === "oceanpayment"
                             ? "Oceanpayment Hosted Terminal"
-                            : "Staged Reservation (Oceanpayment Ready)"}
+                            : "Demo Reservation (Oceanpayment Pre-Wired)"}
                         </p>
                         <p className="font-measurement text-xs text-ink-muted">
                           {formatUsd(confirmation.amountUsd)} USD
@@ -1091,7 +1184,7 @@ export function ShopifyCheckoutClient({
                   </Link>
                   <a
                     href={buildWhatsAppUrl(
-                      `Hi Realism Thrift Global, I reserved order ${confirmation.orderNumber} (${submittedSnapshot.quantity}x ${submittedSnapshot.product.skuCode}, ${submittedSnapshot.totalWeightKg} kg). My WhatsApp is ${submittedSnapshot.buyerWhatsapp}.`
+                      `Hi RealismThrift Global, I reserved order ${confirmation.orderNumber} (${submittedSnapshot.quantity}x ${submittedSnapshot.product.skuCode}, ${submittedSnapshot.totalWeightKg} kg to ${submittedSnapshot.countryName}). My WhatsApp is ${submittedSnapshot.buyerWhatsapp}.`
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1107,25 +1200,48 @@ export function ShopifyCheckoutClient({
                     href="/bales"
                     className="font-medium text-ink underline underline-offset-4 hover:text-forest"
                   >
-                    Continue browsing vintage bales
+                    Continue shopping vintage bales
                   </Link>
                 </div>
               </div>
             ) : (
               /* Main Shopify-Style Checkout Form */
               <form onSubmit={handleSubmit} noValidate className="space-y-8">
-                {/* Preview Warning */}
+                {/* Honest Preview / Unconfigured / Config-Mismatch Notice */}
                 {preview ? (
                   <div className="rounded-[2px] border border-rule-strong bg-paper-raised px-4 py-3 text-xs text-ink">
                     <strong className="font-semibold">
                       Read-only visual preview:
                     </strong>{" "}
-                    Checkout submission is disabled in preview builds. Do not
+                    Checkout layout and DDP calculations are interactive for
+                    review, while order submissions are disabled. Please do not
                     enter personal details.
+                  </div>
+                ) : gatewayStatus.configMismatch ? (
+                  <div
+                    role="alert"
+                    className="rounded-[2px] border border-stamp bg-stamp-soft px-4 py-3 text-xs text-stamp"
+                  >
+                    <strong className="font-semibold">
+                      Payment environment mismatch blocked:
+                    </strong>{" "}
+                    <code>OCEANPAYMENT_ENV={gatewayStatus.oceanpaymentEnv}</code>{" "}
+                    conflicts with the configured{" "}
+                    <code>OCEANPAYMENT_API_URL</code>. Checkout is paused until
+                    the gateway environment matches.
+                  </div>
+                ) : gatewayStatus.mode === "unconfigured" ? (
+                  <div className="rounded-[2px] border border-rule-strong bg-paper-raised px-4 py-3 text-xs text-ink">
+                    <strong className="font-semibold">
+                      Online payment staging:
+                    </strong>{" "}
+                    Oceanpayment credentials are not active in this environment
+                    yet. Online submission is disabled; use the calculator to
+                    check landed DDP totals or confirm via WhatsApp.
                   </div>
                 ) : null}
 
-                {/* Focusable Error Summary (UI/UX Pro Max & WCAG) */}
+                {/* Focusable Error Summary */}
                 {submitError || errorEntries.length > 0 ? (
                   <div
                     ref={errorSummaryRef}
@@ -1172,9 +1288,15 @@ export function ShopifyCheckoutClient({
                   </div>
                 ) : null}
 
-                <fieldset disabled={preview || submitting} className="space-y-8">
+                <fieldset
+                  disabled={checkoutUnavailable || submitting}
+                  className="space-y-8"
+                >
                   {/* SECTION 1: Contact & Mandatory WhatsApp */}
-                  <section aria-labelledby="checkout-contact-heading" className="space-y-4">
+                  <section
+                    aria-labelledby="checkout-contact-heading"
+                    className="space-y-4"
+                  >
                     <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule pb-2.5">
                       <h1
                         id="checkout-contact-heading"
@@ -1182,15 +1304,20 @@ export function ShopifyCheckoutClient({
                       >
                         Contact
                       </h1>
-                      <a
-                        href={whatsappHelpUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-forest underline underline-offset-4 hover:opacity-80"
-                      >
-                        <MessageCircle className="size-3.5" aria-hidden="true" />
-                        <span>Need sizing advice on WhatsApp?</span>
-                      </a>
+                      {!preview ? (
+                        <a
+                          href={whatsappHelpUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-forest underline underline-offset-4 hover:opacity-80"
+                        >
+                          <MessageCircle
+                            className="size-3.5"
+                            aria-hidden="true"
+                          />
+                          <span>Need sizing advice on WhatsApp?</span>
+                        </a>
+                      ) : null}
                     </div>
 
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -1209,7 +1336,7 @@ export function ShopifyCheckoutClient({
                           id="checkout-email-hint"
                           className="text-[11px] text-ink-muted"
                         >
-                          For commercial invoice &amp; video portal link
+                          For commercial invoice &amp; private video link
                         </p>
                         <Input
                           id={FIELD_META.buyerEmail.id}
@@ -1265,7 +1392,7 @@ export function ShopifyCheckoutClient({
                           id="checkout-whatsapp-hint"
                           className="text-[11px] text-ink-muted"
                         >
-                          Include country code (e.g. +1, +44, +49)
+                          Include country code (e.g. +1, +44, +33, +49)
                         </p>
                         <Input
                           id={FIELD_META.buyerWhatsapp.id}
@@ -1282,7 +1409,9 @@ export function ShopifyCheckoutClient({
                           }
                           onBlur={() => handleFieldBlur("buyerWhatsapp")}
                           aria-invalid={
-                            Boolean(fieldErrors.buyerWhatsapp) ? "true" : "false"
+                            Boolean(fieldErrors.buyerWhatsapp)
+                              ? "true"
+                              : "false"
                           }
                           aria-describedby={
                             fieldErrors.buyerWhatsapp
@@ -1303,8 +1432,11 @@ export function ShopifyCheckoutClient({
                     </div>
                   </section>
 
-                  {/* SECTION 2: Delivery Address (DDP) */}
-                  <section aria-labelledby="checkout-delivery-heading" className="space-y-4">
+                  {/* SECTION 2: Delivery Address (Explicit Country + DDP Freight Zone) */}
+                  <section
+                    aria-labelledby="checkout-delivery-heading"
+                    className="space-y-4"
+                  >
                     <div className="border-b border-rule pb-2.5">
                       <h2
                         id="checkout-delivery-heading"
@@ -1314,54 +1446,107 @@ export function ShopifyCheckoutClient({
                       </h2>
                     </div>
 
-                    {/* Destination Region Selector */}
-                    <fieldset className="space-y-2">
-                      <legend className="text-xs font-semibold text-ink">
-                        Destination customs zone
-                      </legend>
-                      <div className="grid grid-cols-3 gap-2">
-                        {REGIONS.map((reg) => {
-                          const adj = REGION_FREIGHT_ADJUSTMENT_USD[reg.code];
-                          const active = destinationRegion === reg.code;
-                          return (
-                            <label
-                              key={reg.code}
-                              htmlFor={`checkout-region-${reg.code.toLowerCase()}`}
-                              className={cn(
-                                "flex min-h-12 cursor-pointer flex-col items-center justify-center rounded-[2px] border px-2 py-2 text-center transition-colors",
-                                active
-                                  ? "border-forest bg-forest text-paper"
-                                  : "border-rule bg-paper-ledger text-ink hover:border-ink-muted"
-                              )}
-                            >
-                              <input
-                                id={`checkout-region-${reg.code.toLowerCase()}`}
-                                type="radio"
-                                name="destinationRegion"
-                                value={reg.code}
-                                checked={active}
-                                onChange={() => setDestinationRegion(reg.code)}
-                                className="sr-only"
-                              />
-                              <span className="text-xs font-semibold">
-                                {reg.label}
-                              </span>
-                              <span
+                    {/* Explicit Delivery Country Dropdown (drives both DDP zone & ISO-2 country) */}
+                    <div className="grid gap-4 sm:grid-cols-12">
+                      <div className="space-y-1 sm:col-span-6">
+                        <label
+                          htmlFor="checkout-country"
+                          className="block text-xs font-semibold text-ink"
+                        >
+                          Country / destination{" "}
+                          <span aria-hidden="true" className="text-stamp">
+                            *
+                          </span>
+                        </label>
+                        <select
+                          id="checkout-country"
+                          name="destinationCountry"
+                          autoComplete="country"
+                          value={activeCountry.code}
+                          onChange={(e) =>
+                            setCountryCodeOverride(e.target.value)
+                          }
+                          className="h-11 w-full rounded-[2px] border border-input bg-paper-ledger px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-forest"
+                        >
+                          <optgroup label="United States (US DDP Zone)">
+                            {DELIVERY_COUNTRIES.filter(
+                              (c) => c.region === "US"
+                            ).map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.name} ({c.code})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="United Kingdom (UK DDP Zone)">
+                            {DELIVERY_COUNTRIES.filter(
+                              (c) => c.region === "UK"
+                            ).map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.name} ({c.code})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="European Union (EU DDP Zone)">
+                            {DELIVERY_COUNTRIES.filter(
+                              (c) => c.region === "EU"
+                            ).map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.name} ({c.code})
+                              </option>
+                            ))}
+                          </optgroup>
+                        </select>
+                      </div>
+
+                      {/* Synced Freight Zone Quick Selector */}
+                      <fieldset className="space-y-1 sm:col-span-6">
+                        <legend className="text-xs font-semibold text-ink">
+                          DDP freight zone
+                        </legend>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {REGIONS.map((reg) => {
+                            const adj = REGION_FREIGHT_ADJUSTMENT_USD[reg.code];
+                            const active = destinationRegion === reg.code;
+                            return (
+                              <label
+                                key={reg.code}
+                                htmlFor={`checkout-region-${reg.code.toLowerCase()}`}
                                 className={cn(
-                                  "font-measurement text-[10px]",
-                                  active ? "text-paper/85" : "text-ink-muted"
+                                  "flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-[2px] border px-2 py-1 text-center transition-colors",
+                                  active
+                                    ? "border-forest bg-forest text-paper"
+                                    : "border-rule bg-paper-ledger text-ink hover:border-ink-muted"
                                 )}
                               >
-                                {adj === 0 ? "Base rate" : `+${formatUsd(adj)}/bale`}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </fieldset>
+                                <input
+                                  id={`checkout-region-${reg.code.toLowerCase()}`}
+                                  type="radio"
+                                  name="destinationRegion"
+                                  value={reg.code}
+                                  checked={active}
+                                  onChange={() => handleSelectRegion(reg.code)}
+                                  className="sr-only"
+                                />
+                                <span className="font-measurement text-xs font-semibold">
+                                  {reg.code}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "font-measurement text-[10px]",
+                                    active ? "text-paper/85" : "text-ink-muted"
+                                  )}
+                                >
+                                  {adj === 0 ? "Base" : `+${formatUsd(adj)}`}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+                    </div>
 
                     <div className="grid gap-4 sm:grid-cols-2">
-                      {/* Single Full Name Input (Modern Web Guidance autofill-address-form) */}
+                      {/* Full Name */}
                       <div className="space-y-1">
                         <label
                           htmlFor={FIELD_META.buyerName.id}
@@ -1450,7 +1635,13 @@ export function ShopifyCheckoutClient({
                         autoComplete="address-line1"
                         required
                         enterKeyHint="next"
-                        placeholder="248 Wythe Ave"
+                        placeholder={
+                          activeCountry.code === "FR"
+                            ? "42 Rue de Turenne"
+                            : activeCountry.code === "GB"
+                              ? "18 Brick Lane"
+                              : "248 Wythe Ave"
+                        }
                         value={values.addressLine1}
                         onChange={(e) =>
                           handleFieldChange("addressLine1", e.target.value)
@@ -1521,7 +1712,13 @@ export function ShopifyCheckoutClient({
                           autoComplete="address-level2"
                           required
                           enterKeyHint="next"
-                          placeholder="Brooklyn"
+                          placeholder={
+                            activeCountry.code === "FR"
+                              ? "Paris"
+                              : activeCountry.code === "GB"
+                                ? "London"
+                                : "Brooklyn"
+                          }
                           value={values.city}
                           onChange={(e) =>
                             handleFieldChange("city", e.target.value)
@@ -1550,7 +1747,7 @@ export function ShopifyCheckoutClient({
                           htmlFor="checkout-state"
                           className="block text-xs font-semibold text-ink"
                         >
-                          State / County{" "}
+                          State / Region{" "}
                           <span className="font-normal text-ink-muted">
                             (Optional)
                           </span>
@@ -1561,7 +1758,9 @@ export function ShopifyCheckoutClient({
                           type="text"
                           autoComplete="address-level1"
                           enterKeyHint="next"
-                          placeholder="NY"
+                          placeholder={
+                            activeCountry.code === "US" ? "NY" : "Region"
+                          }
                           value={values.stateRegion}
                           onChange={(e) =>
                             handleFieldChange("stateRegion", e.target.value)
@@ -1587,7 +1786,13 @@ export function ShopifyCheckoutClient({
                           autoComplete="postal-code"
                           required
                           enterKeyHint="next"
-                          placeholder="11249"
+                          placeholder={
+                            activeCountry.code === "FR"
+                              ? "75003"
+                              : activeCountry.code === "GB"
+                                ? "E1 6RU"
+                                : "11249"
+                          }
                           value={values.postalCode}
                           onChange={(e) =>
                             handleFieldChange("postalCode", e.target.value)
@@ -1639,8 +1844,11 @@ export function ShopifyCheckoutClient({
                     </div>
                   </section>
 
-                  {/* SECTION 3: Shipping Method (Shopify radio list) */}
-                  <section aria-labelledby="checkout-shipping-heading" className="space-y-3">
+                  {/* SECTION 3: Shipping Method */}
+                  <section
+                    aria-labelledby="checkout-shipping-heading"
+                    className="space-y-3"
+                  >
                     <div className="border-b border-rule pb-2.5">
                       <h2
                         id="checkout-shipping-heading"
@@ -1666,7 +1874,7 @@ export function ShopifyCheckoutClient({
                           name="shippingMethod"
                           value="sea_truck_ddp"
                           checked={shippingMethod === "sea_truck_ddp"}
-                          onChange={() => setShippingMethod("sea_truck_ddp")}
+                          onChange={() => setShippingOverride("sea_truck_ddp")}
                           className="mt-1 size-4 shrink-0 accent-forest"
                         />
                         <div className="min-w-0 flex-1">
@@ -1707,7 +1915,7 @@ export function ShopifyCheckoutClient({
                           name="shippingMethod"
                           value="air_ddp"
                           checked={shippingMethod === "air_ddp"}
-                          onChange={() => setShippingMethod("air_ddp")}
+                          onChange={() => setShippingOverride("air_ddp")}
                           className="mt-1 size-4 shrink-0 accent-forest"
                         />
                         <div className="min-w-0 flex-1">
@@ -1733,7 +1941,10 @@ export function ShopifyCheckoutClient({
                   </section>
 
                   {/* SECTION 4: Payment (Shopify-Style Oceanpayment Panel) */}
-                  <section aria-labelledby="checkout-payment-heading" className="space-y-3">
+                  <section
+                    aria-labelledby="checkout-payment-heading"
+                    className="space-y-3"
+                  >
                     <div className="border-b border-rule pb-2.5">
                       <h2
                         id="checkout-payment-heading"
@@ -1742,9 +1953,8 @@ export function ShopifyCheckoutClient({
                         Payment
                       </h2>
                       <p className="mt-0.5 text-xs text-ink-muted">
-                        All transactions are secure and encrypted. Card details
-                        are processed by Oceanpayment and never touch our
-                        servers.
+                        Hosted checkout prepared for Oceanpayment. Card numbers
+                        are never collected or stored on our storefront.
                       </p>
                     </div>
 
@@ -1788,24 +1998,28 @@ export function ShopifyCheckoutClient({
 
                               <div className="flex flex-wrap items-center justify-center gap-2">
                                 <Badge variant="forest">
-                                  Oceanpayment PCI-DSS Level 1
+                                  Oceanpayment Hosted Scaffold
                                 </Badge>
-                                <Badge variant="default">
-                                  {gatewayStatus.oceanpaymentReady &&
-                                  gatewayStatus.mode === "oceanpayment"
-                                    ? gatewayStatus.oceanpaymentEnv ===
-                                      "production"
-                                      ? "Live Terminal Ready"
-                                      : "Sandbox Terminal Active"
-                                    : "Gateway Staging · Reservation Mode"}
+                                <Badge
+                                  variant={
+                                    gatewayStatus.configMismatch
+                                      ? "stamp"
+                                      : "default"
+                                  }
+                                >
+                                  {gatewayBadgeLabel}
                                 </Badge>
                               </div>
 
                               <p className="text-xs leading-relaxed text-ink-muted">
-                                {gatewayStatus.oceanpaymentReady &&
-                                gatewayStatus.mode === "oceanpayment"
-                                  ? "After clicking Complete order, you will be redirected to Oceanpayment's encrypted hosted payment page to authorize your card or digital wallet."
-                                  : "Oceanpayment hosted checkout is pre-wired via environment variables. Clicking Complete order reserves your bale lot in our Guangzhou ledger without charging a live card today."}
+                                {gatewayStatus.configMismatch
+                                  ? "Gateway environment and endpoint URL conflict. Payment submission is blocked until OCEANPAYMENT_ENV and OCEANPAYMENT_API_URL align."
+                                  : gatewayStatus.mode === "oceanpayment" &&
+                                      gatewayStatus.oceanpaymentReady
+                                    ? "After clicking Complete order, you will be redirected to Oceanpayment's hosted terminal to complete payment. Available card and wallet brands follow your verified merchant account."
+                                    : gatewayStatus.mode === "mock"
+                                      ? "Demo mode active: submitting reserves this bale lot locally and opens the sample pre-shipment video approval flow without charging a real card."
+                                      : "Live Oceanpayment credentials are not configured in this preview environment. No payment or order submission is processed here."}
                               </p>
 
                               <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-1 font-measurement text-[11px] text-ink-muted">
@@ -1814,21 +2028,14 @@ export function ShopifyCheckoutClient({
                                     className="size-3 text-forest"
                                     aria-hidden="true"
                                   />
-                                  3-D Secure 2.0
+                                  Hosted redirect (zero card storage)
                                 </span>
                                 <span className="inline-flex items-center gap-1">
                                   <Check
                                     className="size-3 text-forest"
                                     aria-hidden="true"
                                   />
-                                  Zero card storage
-                                </span>
-                                <span className="inline-flex items-center gap-1">
-                                  <Check
-                                    className="size-3 text-forest"
-                                    aria-hidden="true"
-                                  />
-                                  Video sign-off included
+                                  Video sign-off before dispatch
                                 </span>
                               </div>
                             </div>
@@ -1860,7 +2067,9 @@ export function ShopifyCheckoutClient({
                               className="size-4 text-ink-muted"
                               aria-hidden="true"
                             />
-                            <span>Commercial Bank Wire / T/T (200 kg+ Bulk)</span>
+                            <span>
+                              Commercial Bank Wire / T/T (200 kg+ Wholesale)
+                            </span>
                           </span>
                           <span className="font-measurement text-[11px] text-ink-muted">
                             Proforma invoice
@@ -1870,7 +2079,10 @@ export function ShopifyCheckoutClient({
                         {paymentChoice === "wire" ? (
                           <div className="border-t border-rule bg-paper px-5 py-4 text-xs leading-relaxed text-ink-muted">
                             <p>
-                              Orders of <strong className="text-ink">200 kg or more</strong>{" "}
+                              Orders of{" "}
+                              <strong className="text-ink">
+                                200 kg or more
+                              </strong>{" "}
                               can settle by USD/EUR/GBP commercial bank wire
                               with custom pallet rates and up to $350 trial bale
                               credit.
@@ -1880,7 +2092,10 @@ export function ShopifyCheckoutClient({
                                 href="/bulk"
                                 className="inline-flex min-h-9 items-center gap-1.5 rounded-[2px] border border-forest bg-forest px-3.5 py-1.5 font-medium text-paper hover:bg-forest-hover"
                               >
-                                <Ticket className="size-3.5" aria-hidden="true" />
+                                <Ticket
+                                  className="size-3.5"
+                                  aria-hidden="true"
+                                />
                                 <span>Request 200 kg+ wire quote</span>
                               </Link>
                               <button
@@ -1895,115 +2110,12 @@ export function ShopifyCheckoutClient({
                         ) : null}
                       </div>
                     </div>
-                  </section>
 
-                  {/* SECTION 5: Billing Address (Shopify signature toggle) */}
-                  <section aria-labelledby="checkout-billing-heading" className="space-y-3">
-                    <div className="border-b border-rule pb-2.5">
-                      <h2
-                        id="checkout-billing-heading"
-                        className="font-serif text-2xl font-medium text-ink"
-                      >
-                        Billing address
-                      </h2>
-                    </div>
-
-                    <div className="divide-y divide-rule overflow-hidden rounded-[2px] border border-rule bg-paper-ledger">
-                      <label
-                        htmlFor="billing-same"
-                        className={cn(
-                          "flex cursor-pointer items-center gap-3 p-4 text-sm",
-                          values.billingSameAsShipping && "bg-forest-soft/35"
-                        )}
-                      >
-                        <input
-                          id="billing-same"
-                          type="radio"
-                          name="billingAddressMode"
-                          checked={values.billingSameAsShipping}
-                          onChange={() =>
-                            handleFieldChange("billingSameAsShipping", true)
-                          }
-                          className="size-4 accent-forest"
-                        />
-                        <span className="font-medium text-ink">
-                          Same as shipping address
-                        </span>
-                      </label>
-
-                      <div>
-                        <label
-                          htmlFor="billing-different"
-                          className={cn(
-                            "flex cursor-pointer items-center gap-3 p-4 text-sm",
-                            !values.billingSameAsShipping && "bg-forest-soft/35"
-                          )}
-                        >
-                          <input
-                            id="billing-different"
-                            type="radio"
-                            name="billingAddressMode"
-                            checked={!values.billingSameAsShipping}
-                            onChange={() =>
-                              handleFieldChange("billingSameAsShipping", false)
-                            }
-                            className="size-4 accent-forest"
-                          />
-                          <span className="font-medium text-ink">
-                            Use a different billing address
-                          </span>
-                        </label>
-
-                        {!values.billingSameAsShipping ? (
-                          <div className="space-y-3 border-t border-rule bg-paper p-4">
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="checkout-billing-name"
-                                className="block text-xs font-semibold text-ink"
-                              >
-                                Billing contact or company name
-                              </label>
-                              <Input
-                                id="checkout-billing-name"
-                                type="text"
-                                autoComplete="billing name"
-                                placeholder="Mercer Street Vintage LLC"
-                                value={values.billingName}
-                                onChange={(e) =>
-                                  handleFieldChange(
-                                    "billingName",
-                                    e.target.value
-                                  )
-                                }
-                                className="bg-paper-ledger"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="checkout-billing-address"
-                                className="block text-xs font-semibold text-ink"
-                              >
-                                Full billing address
-                              </label>
-                              <Textarea
-                                id="checkout-billing-address"
-                                autoComplete="billing street-address"
-                                rows={2}
-                                placeholder="Street, City, Postal Code, Country"
-                                value={values.billingAddress}
-                                onChange={(e) =>
-                                  handleFieldChange(
-                                    "billingAddress",
-                                    e.target.value
-                                  )
-                                }
-                                className="min-h-20 bg-paper-ledger"
-                              />
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
+                    {/* Honest Billing Notice (matches shipping contact until live billing fields are wired) */}
+                    <p className="text-xs text-ink-muted">
+                      Billing contact and country ({activeCountry.name}) match
+                      your delivery details above for DDP customs clearance.
+                    </p>
                   </section>
 
                   {/* Submit Action Bar */}
@@ -2012,7 +2124,7 @@ export function ShopifyCheckoutClient({
                       type="submit"
                       size="lg"
                       disabled={
-                        preview ||
+                        checkoutUnavailable ||
                         submitting ||
                         isOutOfStock ||
                         isPaused ||
@@ -2022,17 +2134,23 @@ export function ShopifyCheckoutClient({
                     >
                       {preview
                         ? "Preview only — checkout disabled"
-                        : isPaused
-                          ? "Bale currently paused"
-                          : isOutOfStock
-                            ? "Sold out — restocking"
-                            : paymentChoice === "wire"
-                              ? "Select Oceanpayment Card above or use /bulk for wire"
-                              : submitting
-                                ? "Reserving lot & preparing terminal..."
-                                : priceUpdatedNotice
-                                  ? `Confirm updated total · ${formatUsd(calc.subtotalUsd)} USD`
-                                  : `Complete order · ${formatUsd(calc.subtotalUsd)} USD`}
+                        : gatewayStatus.configMismatch
+                          ? "Checkout paused — fix payment env config"
+                          : gatewayStatus.mode === "unconfigured"
+                            ? "Online checkout not yet enabled"
+                            : isPaused
+                              ? "Bale currently paused"
+                              : isOutOfStock
+                                ? "Sold out — restocking"
+                                : paymentChoice === "wire"
+                                  ? "Select Oceanpayment Card above or use /bulk for wire"
+                                  : submitting
+                                    ? "Reserving lot & preparing session..."
+                                    : priceUpdatedNotice
+                                      ? `Confirm updated total · ${formatUsd(calc.subtotalUsd)} USD`
+                                      : gatewayStatus.mode === "mock"
+                                        ? `Reserve demo order · ${formatUsd(calc.subtotalUsd)} USD`
+                                        : `Complete order · ${formatUsd(calc.subtotalUsd)} USD`}
                     </Button>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
@@ -2058,7 +2176,7 @@ export function ShopifyCheckoutClient({
               </form>
             )}
 
-            {/* Minimalist Shopify-style Checkout Footer */}
+            {/* Minimalist Checkout Footer */}
             <footer className="mt-12 border-t border-rule pt-5">
               <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-ink-muted">
                 <div className="flex flex-wrap gap-x-4 gap-y-1.5">
@@ -2074,6 +2192,12 @@ export function ShopifyCheckoutClient({
                   >
                     Sample Inspection Video
                   </Link>
+                  <a
+                    href="https://realismthrift.com/"
+                    className="hover:text-forest"
+                  >
+                    RealismThrift.com
+                  </a>
                 </div>
                 <span className="font-measurement text-[11px]">
                   © {new Date().getFullYear()} realismthriftglobal.com
@@ -2082,7 +2206,7 @@ export function ShopifyCheckoutClient({
             </footer>
           </div>
 
-          {/* Right Column: Desktop Sticky Order Summary (Shopify-style warm ledger panel) */}
+          {/* Right Column: Desktop Sticky Order Summary */}
           <aside
             aria-label="Order summary"
             className="hidden bg-paper-raised/85 px-8 py-10 lg:col-span-5 lg:block"

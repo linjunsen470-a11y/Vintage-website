@@ -6,7 +6,9 @@ export interface PaymentBadgesProps {
   className?: string;
   size?: "sm" | "md";
   showOceanpaymentNote?: boolean;
+  caption?: string;
   align?: "left" | "center" | "right";
+  tone?: "light" | "dark";
 }
 
 interface PaymentBadgeSpec {
@@ -215,7 +217,9 @@ export function PaymentBadges({
   className,
   size = "sm",
   showOceanpaymentNote = false,
+  caption = "Planned card & wallet checkout via Oceanpayment (subject to merchant activation)",
   align = "left",
+  tone = "light",
 }: PaymentBadgesProps) {
   const justifyClass =
     align === "center"
@@ -230,7 +234,7 @@ export function PaymentBadges({
   return (
     <div className={cn("space-y-2", className)}>
       <ul
-        aria-label="Accepted payment methods"
+        aria-label="Supported payment method icons"
         className={cn("flex flex-wrap items-center gap-1.5", justifyClass)}
       >
         {PAYMENT_BADGES.map((badge) => (
@@ -239,7 +243,10 @@ export function PaymentBadges({
             title={badge.label}
             aria-label={badge.label}
             className={cn(
-              "inline-flex shrink-0 overflow-hidden rounded-[2px] border border-rule bg-paper-ledger shadow-[0_1px_0_rgba(27,26,24,0.04)]",
+              "inline-flex shrink-0 overflow-hidden rounded-[2px] border shadow-[0_1px_0_rgba(27,26,24,0.04)]",
+              tone === "dark"
+                ? "border-white/25 bg-paper-ledger"
+                : "border-rule bg-paper-ledger",
               badgeSizeClass
             )}
           >
@@ -251,14 +258,19 @@ export function PaymentBadges({
       {showOceanpaymentNote ? (
         <p
           className={cn(
-            "flex items-center gap-1.5 font-measurement text-[11px] text-ink-muted",
+            "flex items-center gap-1.5 font-measurement text-[11px]",
+            tone === "dark" ? "text-white/80" : "text-ink-muted",
             justifyClass
           )}
         >
-          <Lock className="size-3 shrink-0 text-forest" aria-hidden="true" />
-          <span>
-            256-bit SSL · PCI-DSS Level 1 Checkout via Oceanpayment
-          </span>
+          <Lock
+            className={cn(
+              "size-3 shrink-0",
+              tone === "dark" ? "text-[#f3c457]" : "text-forest"
+            )}
+            aria-hidden="true"
+          />
+          <span>{caption}</span>
         </p>
       ) : null}
     </div>

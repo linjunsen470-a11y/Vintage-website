@@ -4,7 +4,7 @@ import app from "./worker.js";
 export default {
   async fetch(request, env, ctx) {
     const { hostname, pathname } = new URL(request.url);
-    const allowed = /^\/(?:bales(?:\/[a-z0-9-]+)?|bulk|guide|api\/products(?:\/[a-z0-9-]+)?|approve\/demo-lot-260408)?\/?$/;
+    const allowed = /^\/(?:bales(?:\/[a-z0-9-]+)?|checkout|bulk|guide|api\/products(?:\/[a-z0-9-]+)?|approve\/demo-lot-260408)?\/?$/;
     if (hostname !== "preview.realismthriftglobal.com" || !allowed.test(pathname)) {
       return new Response("Not found", { status: 404 });
     }

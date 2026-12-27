@@ -37,6 +37,8 @@ export default async function CheckoutPage({
   const qtyParam = Number.parseInt(readSingleParam(params.qty) ?? "1", 10);
   const shipParam = readSingleParam(params.ship);
   const regionParam = readSingleParam(params.region);
+  const returnedFromGateway = readSingleParam(params.returned) === "1";
+  const returnedOrderNumber = readSingleParam(params.order)?.trim();
 
   const initialQuantity =
     Number.isFinite(qtyParam) && qtyParam >= 1 && qtyParam <= 10 ? qtyParam : 1;
@@ -56,6 +58,8 @@ export default async function CheckoutPage({
       initialRegion={initialRegion}
       gatewayStatus={gatewayStatus}
       hasExplicitQuerySlug={Boolean(slugParam)}
+      returnedFromGateway={returnedFromGateway}
+      returnedOrderNumber={returnedOrderNumber}
     />
   );
 }

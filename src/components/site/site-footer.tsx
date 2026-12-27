@@ -1,138 +1,57 @@
 import Link from "next/link";
-import { MessageCircle } from "lucide-react";
-import { buildWhatsAppUrl } from "@/lib/catalog";
+import { ArrowUpRight } from "lucide-react";
 import { PaymentBadges } from "@/components/site/payment-badges";
 
 export function SiteFooter() {
-  const whatsappUrl = buildWhatsAppUrl(
-    "Hi Realism Thrift Global, I would like a bale packing list and DDP quote for my vintage shop."
-  );
-
   return (
-    <footer className="border-t border-rule-strong bg-paper-raised text-ink">
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-        <div className="grid gap-10 border-b border-rule pb-10 md:grid-cols-12">
-          <div className="md:col-span-5">
-            <p className="font-serif text-2xl font-medium text-ink">
-              Realism Thrift Global
-            </p>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-ink-muted">
-              Factory-direct vintage hoodie and trouser bales graded by flat-laid
-              US/EU measurements in Guangzhou. Built for independent vintage
-              shops, market sellers, and 200 kg+ wholesale importers.
-            </p>
-            <p className="mt-4 font-measurement text-xs text-ink-muted">
-              Export Facility · Baiyun District, Guangzhou, China · DDP to US /
-              EU / UK
-            </p>
-          </div>
-
-          <div className="md:col-span-2">
-            <h2 className="font-sans text-xs font-semibold text-ink">Catalog</h2>
-            <ul className="mt-3 space-y-2.5 text-sm text-ink-muted">
-              <li>
-                <Link href="/bales" className="hover:text-forest">
-                  All Bales (12 SKUs)
-                </Link>
-              </li>
-              <li>
-                <Link href="/bales?tier=trial" className="hover:text-forest">
-                  Trial Bales (15–20 kg)
-                </Link>
-              </li>
-              <li>
-                <Link href="/bales?category=hoodies" className="hover:text-forest">
-                  Heavyweight Hoodies
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href="/bales?category=trousers"
-                  className="hover:text-forest"
-                >
-                  Workwear &amp; Denim Trousers
-                </Link>
-              </li>
-              <li>
-                <Link href="/bales?saved=1" className="hover:text-forest">
-                  Saved Bales
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          <div className="md:col-span-2">
-            <h2 className="font-sans text-xs font-semibold text-ink">
-              Buyer Resources
-            </h2>
-            <ul className="mt-3 space-y-2.5 text-sm text-ink-muted">
-              <li>
-                <Link href="/checkout" className="hover:text-forest">
-                  Express Bale Checkout
-                </Link>
-              </li>
-              <li>
-                <Link href="/guide" className="hover:text-forest">
-                  US/EU Sizing &amp; DDP Guide
-                </Link>
-              </li>
-              <li>
-                <Link href="/bulk" className="hover:text-forest">
-                  200 kg+ Bulk Credit
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href="/approve/demo-lot-260408"
-                  className="hover:text-forest"
-                >
-                  Sample Video Approval
-                </Link>
-              </li>
-              <li>
-                <Link href="/admin" className="hover:text-forest">
-                  Operations Console
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          <div className="md:col-span-3">
-            <h2 className="font-sans text-xs font-semibold text-ink">
-              Direct Export Desk
-            </h2>
-            <p className="mt-3 text-sm text-ink-muted">
-              Every order includes a pre-shipment bench inspection video sent via
-              WhatsApp and email before your bale leaves the floor.
-            </p>
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-[2px] border border-forest bg-forest px-4 py-2 text-sm font-medium text-paper transition-colors hover:bg-forest-hover"
-            >
-              <MessageCircle className="size-4" aria-hidden="true" />
-              <span>Message Export Desk</span>
-            </a>
-          </div>
+    <footer className="store-foot">
+      <div className="wrap">
+        <div>
+          <strong>RealismThrift Global</strong>
+          <p>
+            The retail sister store of RealismThrift Wholesale. One company, two
+            ways to shop vintage.
+          </p>
+          <a
+            href="https://realismthrift.com/"
+            className="inline-flex items-center gap-1 underline"
+          >
+            Visit our wholesale site <ArrowUpRight size={16} />
+          </a>
         </div>
+        <div>
+          <b>Shop</b>
+          <Link href="/bales">All bales</Link>
+          <Link href="/bales?category=hoodies">Hoodies</Link>
+          <Link href="/bales?category=trousers">Trousers</Link>
+          <Link href="/bales?saved=1">Saved bales</Link>
+          <Link href="/checkout">Checkout</Link>
+        </div>
+        <div>
+          <b>Help</b>
+          <Link href="/guide">Sizing, grades &amp; shipping</Link>
+          <Link href="/approve/demo-lot-260408">Sample inspection</Link>
+          <Link href="/bulk">200 kg+ orders</Link>
+          <a
+            className="inline-flex items-center gap-1"
+            href="https://realismthrift.com/about-us"
+          >
+            About RealismThrift <ArrowUpRight size={14} />
+          </a>
+        </div>
+      </div>
 
-        {/* Accepted Payments & Archival Colophon */}
-        <div className="mt-6 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1 text-xs text-ink-muted">
-            <p className="font-measurement">
-              © {new Date().getFullYear()} realismthriftglobal.com ·
-              Factory-Direct Vintage Export
-            </p>
-            <p className="font-measurement text-[11px]">
-              Air DDP 8–12d · Sea-Truck DDP 20–35d · Pre-Shipment Video Sign-Off
-            </p>
-          </div>
-
+      <div className="border-t border-white/15">
+        <div className="mx-auto flex w-[min(91%,1400px)] flex-col gap-4 py-6 text-xs text-white/80 sm:flex-row sm:items-center sm:justify-between">
+          <p className="font-measurement">
+            © {new Date().getFullYear()} realismthriftglobal.com · Delivery &amp;
+            duties included · Pre-shipment video sign-off
+          </p>
           <PaymentBadges
             size="sm"
+            tone="dark"
             showOceanpaymentNote
-            className="lg:items-end"
+            caption="Planned payment methods via Oceanpayment"
           />
         </div>
       </div>

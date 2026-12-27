@@ -148,12 +148,18 @@ export class OceanpaymentProvider implements PaymentProvider {
     input: CheckoutSessionInput
   ): Promise<CheckoutSessionResult> {
     const baseUrl = input.siteUrl.replace(/\/+$/, "");
-    const backUrl = `${baseUrl}/approve/${encodeURIComponent(
-      input.approvalToken
-    )}?order=${encodeURIComponent(input.orderNumber)}`;
+    // Never send the private inspection approvalToken to a third-party gateway.
+    // The buyer receives the private /approve/[token] link via email and WhatsApp.
+    const backUrl = `${baseUrl}/checkout?returned=1&order=${encodeURIComponent(
+      input.orderNumber
+    )}`;
     const noticeUrl = `${baseUrl}/api/webhooks/payment`;
     const orderAmount = input.amountUsd.toFixed(2);
     const { firstName, lastName } = splitBuyerName(input.buyerName);
+    const billingCountry =
+      input.destinationCountry && /^[A-Z]{2}$/.test(input.destinationCountry)
+        ? input.destinationCountry
+        : mapRegionToCountryIso(input.destinationRegion);
 
     const signValue = await computeOceanpaymentRequestSignValue({
       account: this.config.account,
@@ -183,7 +189,7 @@ export class OceanpaymentProvider implements PaymentProvider {
       billing_lastName: lastName,
       billing_email: input.buyerEmail,
       billing_phone: input.buyerWhatsapp,
-      billing_country: mapRegionToCountryIso(input.destinationRegion),
+      billing_country: billingCountry,
       billing_address: input.shippingAddress.slice(0, 120),
       productSku: input.productSku,
       productName: input.productTitle.slice(0, 120),
