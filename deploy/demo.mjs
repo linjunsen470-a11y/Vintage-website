@@ -50,17 +50,24 @@ export default {
     }
     if (url.hostname !== "preview.realismthriftglobal.com")
       return new Response(null, { status: 404 });
-    if (p === "/api/test") {
+    const assertion = request.headers.get("cf-access-jwt-assertion");
+    if (/^\/test\/?$/.test(p) && !assertion)
+      return new Response(null, { status: 403 });
+    if (p === "/test/api") {
       if (
         request.method !== "POST" ||
         request.headers.get("origin") !== url.origin ||
         request.headers.get("content-type") !== "application/json" ||
-        !request.headers.get("authorization")?.startsWith("Bearer ") ||
+        !assertion ||
         !/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(env.QUOTE_ORIGIN)
       )
         return new Response(null, { status: 403 });
       const headers = new Headers();
-      for (const key of ["content-type", "authorization", "x-test-session"]) {
+      for (const key of [
+        "content-type",
+        "cf-access-jwt-assertion",
+        "x-test-session",
+      ]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
