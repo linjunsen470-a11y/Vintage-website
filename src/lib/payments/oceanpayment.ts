@@ -32,17 +32,6 @@ function splitBuyerName(fullName: string): {
   };
 }
 
-function mapRegionToCountryIso(region: CheckoutSessionInput["destinationRegion"]): string {
-  switch (region) {
-    case "EU":
-      return "DE";
-    case "UK":
-      return "GB";
-    default:
-      return "US";
-  }
-}
-
 /**
  * Computes Oceanpayment (钱海支付) request SHA-256 signValue.
  *
@@ -156,11 +145,6 @@ export class OceanpaymentProvider implements PaymentProvider {
     const noticeUrl = `${baseUrl}/api/webhooks/payment`;
     const orderAmount = input.amountUsd.toFixed(2);
     const { firstName, lastName } = splitBuyerName(input.buyerName);
-    const billingCountry =
-      input.destinationCountry && /^[A-Z]{2}$/.test(input.destinationCountry)
-        ? input.destinationCountry
-        : mapRegionToCountryIso(input.destinationRegion);
-
     const signValue = await computeOceanpaymentRequestSignValue({
       account: this.config.account,
       terminal: this.config.terminal,
@@ -189,7 +173,7 @@ export class OceanpaymentProvider implements PaymentProvider {
       billing_lastName: lastName,
       billing_email: input.buyerEmail,
       billing_phone: input.buyerWhatsapp,
-      billing_country: billingCountry,
+      billing_country: input.destinationCountry,
       billing_address: input.shippingAddress.slice(0, 120),
       productSku: input.productSku,
       productName: input.productTitle.slice(0, 120),

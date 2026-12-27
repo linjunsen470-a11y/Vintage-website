@@ -29,6 +29,8 @@ import type {
   CheckoutResponseBody,
 } from "@/lib/api-types";
 import {
+  DELIVERY_COUNTRIES,
+  type DeliveryCountryOption,
   REGION_FREIGHT_ADJUSTMENT_USD,
   buildWhatsAppUrl,
   calculateDdpPricing,
@@ -54,39 +56,9 @@ export interface ShopifyCheckoutClientProps {
   initialShipping?: ShippingMethod;
   initialRegion?: DestinationRegion;
   gatewayStatus: CheckoutGatewayStatus;
-  hasExplicitQuerySlug: boolean;
   returnedFromGateway?: boolean;
   returnedOrderNumber?: string;
 }
-
-interface DeliveryCountryOption {
-  code: string;
-  name: string;
-  region: DestinationRegion;
-}
-
-const DELIVERY_COUNTRIES: DeliveryCountryOption[] = [
-  { code: "US", name: "United States", region: "US" },
-  { code: "GB", name: "United Kingdom", region: "UK" },
-  { code: "DE", name: "Germany", region: "EU" },
-  { code: "FR", name: "France", region: "EU" },
-  { code: "IT", name: "Italy", region: "EU" },
-  { code: "NL", name: "Netherlands", region: "EU" },
-  { code: "ES", name: "Spain", region: "EU" },
-  { code: "BE", name: "Belgium", region: "EU" },
-  { code: "AT", name: "Austria", region: "EU" },
-  { code: "SE", name: "Sweden", region: "EU" },
-  { code: "PL", name: "Poland", region: "EU" },
-  { code: "IE", name: "Ireland", region: "EU" },
-  { code: "PT", name: "Portugal", region: "EU" },
-  { code: "DK", name: "Denmark", region: "EU" },
-  { code: "FI", name: "Finland", region: "EU" },
-  { code: "CZ", name: "Czechia", region: "EU" },
-  { code: "GR", name: "Greece", region: "EU" },
-  { code: "HU", name: "Hungary", region: "EU" },
-  { code: "RO", name: "Romania", region: "EU" },
-  { code: "LU", name: "Luxembourg", region: "EU" },
-];
 
 const DEFAULT_COUNTRY_BY_REGION: Record<DestinationRegion, string> = {
   US: "US",
@@ -211,17 +183,16 @@ export function ShopifyCheckoutClient({
   initialShipping = "sea_truck_ddp",
   initialRegion = "US",
   gatewayStatus,
-  hasExplicitQuerySlug,
   returnedFromGateway = false,
   returnedOrderNumber,
 }: ShopifyCheckoutClientProps) {
   const preview = process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true";
 
+  const hasExplicitQuerySlug = initialSlug !== undefined;
   const defaultProduct = React.useMemo(() => {
-    const bySlug = initialSlug
-      ? products.find((p) => p.slug === initialSlug)
-      : undefined;
-    if (bySlug) return bySlug;
+    if (initialSlug !== undefined) {
+      return products.find((p) => p.slug === initialSlug);
+    }
     return (
       products.find((p) => p.featured && p.stockCount > 0) ??
       products.find((p) => p.stockCount > 0) ??
@@ -348,19 +319,55 @@ export function ShopifyCheckoutClient({
 
   if (!liveProduct) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
-        <h1 className="font-serif text-3xl font-medium text-ink">
-          No bales available for checkout
-        </h1>
-        <p className="mt-3 text-sm text-ink-muted">
-          Return to the catalog to inspect current Guangzhou floor stock.
-        </p>
-        <Link
-          href="/bales"
-          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-[2px] border border-forest bg-forest px-5 py-2.5 text-sm font-medium text-paper hover:bg-forest-hover"
+      <div className="flex min-h-dvh flex-col bg-paper text-ink">
+        <header className="border-b border-rule bg-paper-ledger">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+            <Link
+              href="/"
+              className="wordmark focus-visible:outline-2 focus-visible:outline-forest"
+            >
+              <Image
+                src="/realism/mark.webp"
+                width={36}
+                height={36}
+                alt=""
+                priority
+              />
+              <span>
+                RealismThrift
+                <small>GLOBAL RETAIL · CHECKOUT</small>
+              </span>
+            </Link>
+            <Link
+              href="/bales"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-[2px] border border-rule bg-paper px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink hover:text-forest"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              <span>Return to shop</span>
+            </Link>
+          </div>
+        </header>
+
+        <main
+          id="main-content"
+          className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center px-4 py-16 text-center"
         >
-          Browse bale catalog
-        </Link>
+          <h1 className="font-serif text-3xl font-medium text-ink">
+            {hasExplicitQuerySlug
+              ? "This bale is unavailable"
+              : "No bales available for checkout"}
+          </h1>
+          <p className="mt-3 max-w-md text-sm text-ink-muted">
+            Return to the catalog to inspect current Guangzhou floor stock and
+            select an available vintage bale.
+          </p>
+          <Link
+            href="/bales"
+            className="mt-6 inline-flex min-h-11 items-center justify-center rounded-[2px] border border-forest bg-forest px-5 py-2.5 text-sm font-medium text-paper hover:bg-forest-hover"
+          >
+            Browse bale catalog
+          </Link>
+        </main>
       </div>
     );
   }

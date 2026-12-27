@@ -3,6 +3,44 @@ export type BaleTier = "trial" | "style" | "standard";
 export type ShippingMethod = "air_ddp" | "sea_truck_ddp";
 export type DestinationRegion = "US" | "EU" | "UK";
 
+export interface DeliveryCountryOption {
+  code: string;
+  name: string;
+  region: DestinationRegion;
+}
+
+export const DELIVERY_COUNTRIES: DeliveryCountryOption[] = [
+  { code: "US", name: "United States", region: "US" },
+  { code: "GB", name: "United Kingdom", region: "UK" },
+  { code: "AT", name: "Austria", region: "EU" },
+  { code: "BE", name: "Belgium", region: "EU" },
+  { code: "BG", name: "Bulgaria", region: "EU" },
+  { code: "HR", name: "Croatia", region: "EU" },
+  { code: "CY", name: "Cyprus", region: "EU" },
+  { code: "CZ", name: "Czechia", region: "EU" },
+  { code: "DK", name: "Denmark", region: "EU" },
+  { code: "EE", name: "Estonia", region: "EU" },
+  { code: "FI", name: "Finland", region: "EU" },
+  { code: "FR", name: "France", region: "EU" },
+  { code: "DE", name: "Germany", region: "EU" },
+  { code: "GR", name: "Greece", region: "EU" },
+  { code: "HU", name: "Hungary", region: "EU" },
+  { code: "IE", name: "Ireland", region: "EU" },
+  { code: "IT", name: "Italy", region: "EU" },
+  { code: "LV", name: "Latvia", region: "EU" },
+  { code: "LT", name: "Lithuania", region: "EU" },
+  { code: "LU", name: "Luxembourg", region: "EU" },
+  { code: "MT", name: "Malta", region: "EU" },
+  { code: "NL", name: "Netherlands", region: "EU" },
+  { code: "PL", name: "Poland", region: "EU" },
+  { code: "PT", name: "Portugal", region: "EU" },
+  { code: "RO", name: "Romania", region: "EU" },
+  { code: "SK", name: "Slovakia", region: "EU" },
+  { code: "SI", name: "Slovenia", region: "EU" },
+  { code: "ES", name: "Spain", region: "EU" },
+  { code: "SE", name: "Sweden", region: "EU" },
+];
+
 export interface SizeDistributionBucket {
   size: "S" | "M" | "L" | "XL" | "XXL";
   percent: number;

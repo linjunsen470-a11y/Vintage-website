@@ -16,7 +16,7 @@ export interface CheckoutSessionInput {
   buyerWhatsapp: string;
   shippingAddress: string;
   destinationRegion: DestinationRegion;
-  destinationCountry?: string;
+  destinationCountry: string;
   approvalToken: string;
   siteUrl: string;
 }
