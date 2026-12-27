@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element, @next/next/no-html-link-for-pages */
+import { ShoppingBag, UserRound, LockKeyhole, Video } from "lucide-react";
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -19,6 +20,8 @@ type Cart = Record<string, number>;
 type Quote = Omit<MarketQuoteResult, "perPieceAvgMinor">;
 type Receipt = {
   id: string;
+  email: string;
+  member?: boolean;
   cart: Cart;
   quote: Quote;
   status: "paid" | "hold" | "approved" | "shipped";
@@ -38,7 +41,7 @@ function navigate(key: string, data: unknown, url: string) {
     sessionStorage.setItem("vintage:" + key, JSON.stringify(data));
     location.assign(url);
   } catch {
-    alert("Allow session storage to try this demo.");
+    alert("Enable session storage to continue.");
   }
 }
 const money = (n: number, c = "USD") =>
@@ -104,8 +107,8 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
             </a>
           </div>
           <img
-            src="/images/hero-bale-warehouse.jpg"
-            alt="Sorted garment bales"
+            src="/images/hoodies-heavyweight-bale.jpg"
+            alt="Graded heavyweight vintage hoodies"
           />
         </section>
       )}
@@ -141,6 +144,266 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
     </>
   );
 }
+type Profile = { first: string; last: string; email: string };
+const customer = read<Profile | null>("customer", null);
+const profile = read<Profile | null>("profile", null);
+const sample = { first: "Alex", last: "Morgan", email: "alex@example.com" };
+const accountNext =
+  params.get("next") === "checkout" ? "/checkout" : "/account";
+function Account() {
+  const register = path === "/account/register";
+  const [person, setPerson] = useState(register ? sample : profile || sample);
+  const [code, setCode] = useState("");
+  const [error, fail] = useState("");
+  const receipt = read<Receipt | null>("receipt", null);
+  if (customer)
+    return (
+      <section className="profile">
+        <small>My account</small>
+        <h1>Welcome, {customer.first}</h1>
+        <p>{customer.email}</p>
+        <h2>Orders</h2>
+        {receipt?.email === customer.email ? (
+          <a className="row" href="/order">
+            <strong>#{receipt.id}</strong>
+            {money(
+              receipt.quote.grandTotalMinor,
+              receipt.quote.currency,
+            )} · {receipt.status} →
+          </a>
+        ) : (
+          <p>
+            No orders yet. <a href="/bales">Browse the collection</a>
+          </p>
+        )}
+        <button
+          className="link"
+          onClick={() => navigate("customer", null, "/account/login")}
+        >
+          Sign out
+        </button>
+      </section>
+    );
+  const swap =
+    (register ? "/account/login" : "/account/register") +
+    (accountNext === "/checkout" ? "?next=checkout" : "");
+  return (
+    <section className="auth split">
+      <form
+        autoComplete="off"
+        onSubmit={(e) => {
+          e.preventDefault();
+          fail("");
+          if (!code) {
+            if (
+              !register &&
+              person.email !== profile?.email &&
+              person.email !== sample.email
+            )
+              return fail("No account found in this tab. Create one first.");
+            setCode(
+              String(
+                100000 +
+                  (crypto.getRandomValues(new Uint32Array(1))[0] % 900000),
+              ),
+            );
+            return;
+          }
+          if (new FormData(e.currentTarget).get("pin") !== code)
+            return fail("That code doesn’t match. Please try again.");
+          const next = register
+            ? person
+            : profile?.email === person.email
+              ? profile
+              : sample;
+          sessionStorage.setItem("vintage:profile", JSON.stringify(next));
+          navigate("customer", next, accountNext);
+        }}
+      >
+        <small>Realism Thrift / Account</small>
+        <h1>
+          {code ? "Enter your code" : register ? "Create account" : "Sign in"}
+        </h1>
+        {code ? (
+          <>
+            <p>Confirm your sign-in for {person.email}.</p>
+            <label>
+              6-digit code
+              <input
+                name="pin"
+                inputMode="numeric"
+                required
+                pattern="[0-9]{6}"
+                maxLength={6}
+              />
+            </label>
+            <details open>
+              <summary>Preview inbox</summary>
+              <p>
+                Use <b>{code}</b> in this tab. No email was sent.
+              </p>
+            </details>
+          </>
+        ) : (
+          <>
+            <p>
+              {register
+                ? "Keep your order and packing review in one place."
+                : "Track your order and review your pack before dispatch."}
+            </p>
+            {register && (
+              <div className="two">
+                {(["first", "last"] as const).map((k) => (
+                  <label key={k}>
+                    {k === "first" ? "First" : "Last"} name
+                    <input
+                      value={person[k]}
+                      onChange={(e) =>
+                        setPerson({ ...person, [k]: e.target.value })
+                      }
+                      required
+                      pattern=".*\S.*"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+            <label>
+              Email address
+              <input
+                type="email"
+                required
+                value={person.email}
+                onChange={(e) =>
+                  setPerson({
+                    ...person,
+                    email: e.target.value.trim().toLowerCase(),
+                  })
+                }
+              />
+            </label>
+            <p className="muted">
+              Use sample details. This account stays in this tab.
+            </p>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <button>
+          {code
+            ? "Verify & continue"
+            : register
+              ? "Create account"
+              : "Continue"}
+        </button>
+        <a href={swap}>
+          {register ? "Already registered? Sign in" : "Create account"}
+        </a>
+        {accountNext === "/checkout" && (
+          <p>
+            <a href="/checkout">Continue as guest</a>
+          </p>
+        )}
+      </form>
+      <img
+        src="/images/hoodies-collegiate-stack.jpg"
+        alt="Folded vintage sweatshirts"
+      />
+    </section>
+  );
+}
+type BagProps = { cart: Cart; change: (c: Cart) => void };
+function Contents({
+  cart,
+  change,
+  compact = false,
+  linePrice,
+}: BagProps & { compact?: boolean; linePrice?: (p: BaleProduct) => string }) {
+  return products
+    .filter((p) => cart[p.skuCode] > 0)
+    .map((p) => {
+      const n = cart[p.skuCode];
+      return (
+        <div className="item" key={p.skuCode}>
+          <a href={"/bales/" + p.slug}>
+            <img src={p.heroImage} alt={p.title} />
+          </a>
+          <div>
+            <strong>{p.title}</strong>
+            <div className="muted">
+              {p.weightKg} kg · {p.grade}
+            </div>
+            <div className="stepper">
+              <button
+                type="button"
+                disabled={n === 1}
+                aria-label={"Decrease " + p.title}
+                onClick={() => change({ ...cart, [p.skuCode]: n - 1 })}
+              >
+                −
+              </button>
+              {n}
+              <button
+                type="button"
+                aria-label={"Increase " + p.title}
+                disabled={n >= p.stockCount}
+                onClick={() => change({ ...cart, [p.skuCode]: n + 1 })}
+              >
+                +
+              </button>
+            </div>
+            <button
+              type="button"
+              className="plain"
+              onClick={() => change({ ...cart, [p.skuCode]: 0 })}
+            >
+              Remove
+            </button>
+          </div>
+          {compact ? (
+            linePrice && <b>{linePrice(p)}</b>
+          ) : (
+            <b>{money(n * p.exFactoryUsd * 100)}</b>
+          )}
+        </div>
+      );
+    });
+}
+function Bag(props: BagProps) {
+  const subtotal = products.reduce(
+    (n, p) => n + (props.cart[p.skuCode] || 0) * p.exFactoryUsd,
+    0,
+  );
+  return (
+    <section className="bag">
+      <div className="row">
+        <h1>Shopping bag</h1>
+        <a href="/bales">Continue shopping</a>
+      </div>
+      {subtotal ? (
+        <div className="columns">
+          <article>
+            <Contents {...props} />
+          </article>
+          <aside>
+            <h2>Order summary</h2>
+            <div className="row">
+              Subtotal <b>USD {money(subtotal * 100)}</b>
+            </div>
+            <p>Shipping and tax are calculated at checkout.</p>
+            <a className="btn" href="/checkout">
+              Checkout →
+            </a>
+            <p className="muted">Review your pack on video before dispatch.</p>
+          </aside>
+        </div>
+      ) : (
+        <p>
+          Your bag is empty. <a href="/bales">Find a pack →</a>
+        </p>
+      )}
+    </section>
+  );
+}
 function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   const [country, setCountry] = useState(params.get("country") || "US");
   const market =
@@ -151,7 +414,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   const [speed, setSpeed] = useState<DeliverySpeed>(
     params.get("ship") === "air_ddp" ? "express" : "standard",
   );
-  const [gateway, setGateway] = useState(false);
+
   const [declined, setDeclined] = useState(false);
   const [result, setResult] = useState<{ key: string; quote?: Quote }>();
   const lines = products.filter((p) => cart[p.skuCode] > 0);
@@ -194,204 +457,345 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
       controller.abort();
     };
   }, [valid, key]);
-  if (!lines.length)
-    return (
-      <section>
-        <h1>Your bag is empty</h1>
-        <a className="btn" href="/bales">
-          Shop bales →
-        </a>
-      </section>
-    );
   const ready = valid && result?.key === key;
   const quote = (ready && result.quote) || local;
   const price = (n: number) => money(n, quote.currency);
   const total = price(quote.grandTotalMinor);
-  function pay() {
-    if (!ready) return;
-    const receipt: Receipt = {
-      id: "DEMO-" + crypto.randomUUID().slice(0, 8).toUpperCase(),
-      quote,
-      cart,
-      status: "paid",
-    };
-    sessionStorage.removeItem("vintage:bag");
-    navigate("receipt", receipt, "/order");
+  const person = customer || sample;
+  const zone =
+    market.code === "US" ? "Brooklyn" : market.code === "GB" ? "London" : "";
+  const covered = market.code === "US" || market.code === "GB";
+  const [billing, setBilling] = useState(false);
+  const [card, setCard] = useState("Visa");
+  const [pending, setPending] = useState(false);
+  const [email, setEmail] = useState(person.email);
+  const [expanded, toggle] = useState(false);
+  const count = lines.reduce((n, p) => n + cart[p.skuCode], 0);
+  function pay(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!ready || pending) return;
+    setPending(true);
+    setTimeout(() => {
+      if (card !== "Visa") {
+        setDeclined(true);
+        setPending(false);
+        return;
+      }
+      const receipt: Receipt = {
+        id: "RT" + crypto.randomUUID().slice(0, 8).toUpperCase(),
+        email,
+        member: Boolean(customer),
+        quote,
+        cart,
+        status: "paid",
+      };
+      sessionStorage.removeItem("vintage:bag");
+      navigate("receipt", receipt, "/order");
+    }, 650);
   }
+
   return (
-    <section>
-      <small>Bag / Delivery / Card / Review</small>
-      <h1>{gateway ? "Card simulator" : "Checkout"}</h1>
-      <div className="split">
-        <article>
-          {gateway ? (
-            <>
-              <button className="link" onClick={() => setGateway(false)}>
-                ← Edit order
-              </button>
-              <div className="card">
-                TEST CARD <h2>•••• &nbsp; •••• &nbsp; •••• &nbsp; 4242</h2> ALEX
-                SAMPLE &nbsp; / &nbsp; 12 / 30
-              </div>
-              <p>
-                This simulates a hosted payment. No funds move and no card data
-                is collected.
-              </p>
-              {declined && (
-                <p role="alert">
-                  Card declined. No order created. Retry with the test card.
-                </p>
-              )}
-              <button disabled={!ready} onClick={pay}>
-                {declined ? "Retry" : "Pay"} {total} · Demo
-              </button>
-              <button className="link" onClick={() => setDeclined(true)}>
-                Simulate decline
-              </button>
-            </>
-          ) : (
-            <>
-              <h2>01 &nbsp; Your bag</h2>
-              {lines.map((p) => (
-                <div className="line" key={p.slug}>
-                  <img src={p.heroImage} alt="" />
-                  <div>
-                    <strong>{p.title}</strong>
-                    {label(p)}
-                    <button
-                      className="qty"
-                      aria-label={"Remove one " + p.title}
-                      onClick={() =>
-                        change({ ...cart, [p.skuCode]: cart[p.skuCode] - 1 })
-                      }
-                    >
-                      −
-                    </button>{" "}
-                    {cart[p.skuCode]}{" "}
-                    <button
-                      className="qty"
-                      aria-label={"Add one " + p.title}
-                      disabled={cart[p.skuCode] >= p.stockCount}
-                      onClick={() =>
-                        change({ ...cart, [p.skuCode]: cart[p.skuCode] + 1 })
-                      }
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              ))}
-              <a href="/bales">+ Add another pack</a>
-              <h2>02 &nbsp; Delivery</h2>
-              <p>
-                Sample recipient · Alex Sample
-                <br />
-                alex@example.com · WhatsApp +1 202 555 0142
-                <br />
-                12 Example Street · Use a sample postcode only.
-              </p>
+    <div className="checkout">
+      <div className="checkHead">
+        <a className="brand" href="/">
+          Realism Thrift
+        </a>
+        <a href="/cart" aria-label="Shopping bag">
+          <ShoppingBag size={24} />
+        </a>
+      </div>
+      <div className="columns">
+        <form autoComplete="off" onSubmit={pay}>
+          <fieldset disabled={pending}>
+            <div className="heading">
+              <h2>Contact</h2>
+              {!customer && <a href="/account/login?next=checkout">Sign in</a>}
+            </div>
+            <label>
+              Email
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                readOnly={!!customer}
+                required
+              />
+            </label>
+            <p className="muted">
+              Guest checkout available. Use sample contact and delivery details.
+            </p>
+            <h2>Delivery</h2>
+            <label>
+              Country / region
+              <select
+                value={market.code}
+                onChange={(e) => {
+                  setCountry(e.target.value);
+                  setZip(
+                    SUPPORTED_MARKETS.find(
+                      (m) => m.code === e.target.value,
+                    )!.postalPlaceholder.split(" or ")[0],
+                  );
+                }}
+              >
+                {SUPPORTED_MARKETS.map((m) => (
+                  <option key={m.code} value={m.code}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="two">
               <label>
-                Destination
-                <select
-                  value={market.code}
-                  onChange={(e) => {
-                    setCountry(e.target.value);
-                    setZip(
-                      SUPPORTED_MARKETS.find(
-                        (m) => m.code === e.target.value,
-                      )!.postalPlaceholder.split(" or ")[0],
-                    );
-                  }}
-                >
-                  {SUPPORTED_MARKETS.map((m) => (
-                    <option value={m.code} key={m.code}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
+                First name
+                <input required defaultValue={person.first} />
               </label>
               <label>
-                ZIP / postal code
+                Last name
+                <input required defaultValue={person.last} />
+              </label>
+            </div>
+            <label>
+              Street address
+              <input required defaultValue="12 Example Street" />
+            </label>
+            <input
+              aria-label="Apartment"
+              placeholder="Apartment, suite, etc. (optional)"
+            />
+            <div className="two" key={country}>
+              <label>
+                City
                 <input
-                  maxLength={12}
-                  autoComplete="off"
-                  value={zip}
-                  onChange={(e) => setZip(e.target.value)}
+                  required
+                  defaultValue={zone}
+                  placeholder={covered ? "" : "City"}
                 />
               </label>
-              {!valid && <p role="alert">Check your postal code.</p>}
+              {market.code === "US" && (
+                <label>
+                  State
+                  <input required defaultValue="New York" />
+                </label>
+              )}
+              <label>
+                {market.code === "US" ? "ZIP code" : "Postal code"}
+                <input
+                  aria-invalid={!valid}
+                  value={zip}
+                  onChange={(e) => setZip(e.currentTarget.value)}
+                  maxLength={12}
+                  required
+                />
+              </label>
+            </div>
+            {!valid && <p role="alert">Check your postal code.</p>}
+            <label>
+              WhatsApp number
+              <input
+                type="tel"
+                required
+                pattern="[+]?[0-9 ]{7,20}"
+                defaultValue="+1 202 555 0142"
+              />
+            </label>
+            <h2>Shipping method</h2>
+            <div className="choices">
               {(["standard", "express"] as const).map((s) => (
-                <label className="option" key={s}>
+                <label key={s}>
                   <input
                     type="radio"
+                    name="delivery"
                     checked={speed === s}
                     onChange={() => setSpeed(s)}
                   />
-                  {s} ·{" "}
-                  {price(
-                    s === "standard"
-                      ? quote.shippingStandardMinor
-                      : quote.shippingExpressMinor,
-                  )}
-                  <small>
-                    {s === "standard"
-                      ? quote.standardTransitLabel
-                      : quote.expressTransitLabel}
-                  </small>
+                  <span>
+                    {s === "standard" ? "Standard" : "Express"}
+                    <em>
+                      {s === "standard"
+                        ? quote.standardTransitLabel
+                        : quote.expressTransitLabel}
+                    </em>
+                  </span>
+                  <b>
+                    {valid
+                      ? price(
+                          s === "standard"
+                            ? quote.shippingStandardMinor
+                            : quote.shippingExpressMinor,
+                        )
+                      : "—"}
+                  </b>
                 </label>
               ))}
-            </>
-          )}
-        </article>
-        <aside>
-          <small>
-            {ready
-              ? result.quote
-                ? "Vendure · Sample quote"
-                : "Offline · Local estimate"
-              : "Updating estimate…"}
-          </small>
-          <h2>Order summary</h2>
-          {[
-            ["Packs", quote.productSubtotalMinor],
-            ["Delivery", quote.selectedShippingMinor],
-            [
-              quote.pricesIncludeTax ? "Included VAT" : quote.taxLabel,
-              quote.taxAmountMinor,
-            ],
-          ].map(([k, v]) => (
-            <p className="row" key={k}>
-              {k}
-              <b>{price(Number(v))}</b>
-            </p>
-          ))}
-          {quote.remoteSurchargeMinor > 0 && (
-            <p>
-              Remote area fee included · {price(quote.remoteSurchargeMinor)}
-            </p>
-          )}
-          <h3 className="row">
-            Total · {quote.currency}
-            <span>{valid ? total : "—"}</span>
-          </h3>
-          {!gateway && (
-            <button
-              disabled={!ready}
-              onClick={() => {
-                setGateway(true);
-                scrollTo(0, 0);
-              }}
-            >
-              Continue to card →
+            </div>
+            <h2>Payment</h2>
+            <div className="pay">
+              <div className="heading">
+                <b>Credit card</b>
+                <span className="logos">
+                  VISA &nbsp; <i /> Mastercard
+                </span>
+              </div>
+              <div className="pad">
+                <label>
+                  Saved test card
+                  <select
+                    value={card}
+                    onChange={(e) => {
+                      setCard(e.currentTarget.value);
+                      setDeclined(false);
+                    }}
+                  >
+                    <option value="Visa">Visa •••• 4242</option>
+                    <option value="Mastercard">
+                      Mastercard •••• 0002 (decline)
+                    </option>
+                  </select>
+                </label>
+                <div className="masked">
+                  <span>
+                    •••• &nbsp; •••• &nbsp; •••• &nbsp;{" "}
+                    {card === "Visa" ? "4242" : "0002"}
+                  </span>
+                  <LockKeyhole size={16} />
+                </div>
+                <div className="two">
+                  <div className="masked">12 / 30</div>
+                  <div className="masked">•••</div>
+                </div>
+                <p className="muted">
+                  Test payment only. No money will be taken. Card fields are
+                  locked.
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!billing}
+                    onChange={() => setBilling(!billing)}
+                  />
+                  Use shipping address as billing address
+                </label>
+                {billing && (
+                  <>
+                    <label>
+                      Billing address
+                      <input required />
+                    </label>
+                    <div className="two">
+                      <label>
+                        City
+                        <input required />
+                      </label>
+                      <label>
+                        Postal code
+                        <input required />
+                      </label>
+                    </div>
+                    <label>
+                      Country / region
+                      <input required defaultValue={market.name} />
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
+            {declined && (
+              <p role="alert">
+                Your card was declined. Choose another card and try again.
+              </p>
+            )}
+            <button className="payNow" disabled={!ready || pending}>
+              {pending
+                ? "Processing…"
+                : !valid
+                  ? "Check your postal code"
+                  : !ready
+                    ? "Updating total…"
+                    : "Pay now · " + total}
             </button>
-          )}
-          <p>
-            Demo rates only. The warehouse waits for your video approval before
-            shipping.
-          </p>
+            <p className="muted">
+              <Video size={17} /> Your pack stays at the warehouse until you
+              approve the video.
+            </p>
+          </fieldset>
+        </form>
+        <aside>
+          <div className="summary">
+            <button
+              className="expand"
+              aria-expanded={expanded}
+              onClick={() => toggle(!expanded)}
+            >
+              Order summary ({count}) {expanded ? "−" : "+"}{" "}
+              <strong>{valid ? total : "—"}</strong>
+            </button>
+            <div className={expanded ? "" : "collapsible"}>
+              <div className="heading">
+                <h2>Order summary</h2>
+                <a href="/cart">Edit bag</a>
+              </div>
+              <fieldset disabled={pending}>
+                <Contents
+                  cart={cart}
+                  change={change}
+                  compact
+                  linePrice={
+                    quote.productSubtotalMinor === local.productSubtotalMinor
+                      ? (p) =>
+                          price(
+                            calculateMarketQuote({
+                              countryCode: market.code,
+                              postalCode: zip,
+                              speed,
+                              items: [
+                                {
+                                  weightKg: p.weightKg,
+                                  quantity: cart[p.skuCode],
+                                  baseProductPriceUsdCents:
+                                    p.exFactoryUsd * 100,
+                                },
+                              ],
+                            }).productSubtotalMinor,
+                          )
+                      : undefined
+                  }
+                />
+              </fieldset>
+              <div className="row">
+                Subtotal · {count} {count === 1 ? "pack" : "packs"}{" "}
+                <span>{price(quote.productSubtotalMinor)}</span>
+              </div>
+              <div className="row">
+                Shipping{" "}
+                <span>{valid ? price(quote.selectedShippingMinor) : "—"}</span>
+              </div>
+              {quote.remoteSurchargeMinor > 0 && (
+                <p>
+                  Includes {price(quote.remoteSurchargeMinor)} remote delivery
+                  fee
+                </p>
+              )}
+              <div className="row">
+                {quote.pricesIncludeTax ? "VAT included" : "Estimated tax"}{" "}
+                <span>{valid ? price(quote.taxAmountMinor) : "—"}</span>
+              </div>
+              <div className="row grand">
+                Total{" "}
+                <strong>
+                  <em>{quote.currency}</em> {valid ? total : "—"}
+                </strong>
+              </div>
+              {ready && !result.quote && (
+                <p className="muted">
+                  Live quote unavailable. Using an estimated total.
+                </p>
+              )}
+            </div>
+          </div>
         </aside>
       </div>
-    </section>
+    </div>
   );
 }
 function Order({ receipt: r }: { receipt: Receipt }) {
@@ -413,10 +817,10 @@ function Order({ receipt: r }: { receipt: Receipt }) {
   return (
     <section className="split">
       <article>
-        <small>Sample receipt / {r.id}</small>
+        <small>Order #{r.id}</small>
         <h1>
           {r.status === "paid"
-            ? "Payment simulated"
+            ? "Thank you for your order"
             : r.status === "hold"
               ? "Shipment on hold"
               : r.status === "approved"
@@ -432,7 +836,7 @@ function Order({ receipt: r }: { receipt: Receipt }) {
           ))}
         <h2>{money(r.quote.grandTotalMinor, r.quote.currency)}</h2>
         {r.quote.countryName} · {r.quote.selectedSpeed} · Test card 4242
-        <p>No charge. This receipt stays in this tab until replaced.</p>
+        <p>No payment was collected.</p>
         <a href="/bales">Keep shopping →</a>
       </article>
       <aside>
@@ -442,13 +846,13 @@ function Order({ receipt: r }: { receipt: Receipt }) {
             <p>{r.at}</p>
             {r.status === "approved" ? (
               <button onClick={() => update("shipped")}>
-                Simulate dispatch →
+                View shipping update →
               </button>
             ) : (
               <>
-                <h3>Tracking · DEMO-GZ-001</h3>
+                <h3>Tracking · GZ-{r.id}</h3>
                 <p>Guangzhou → {r.quote.countryName}</p>
-                <p>Sample carrier picked up your packs.</p>
+                <p>Your pack has left the warehouse.</p>
               </>
             )}
           </>
@@ -463,8 +867,7 @@ function Order({ receipt: r }: { receipt: Receipt }) {
               muted
             />
             <p>
-              Illustrative photo sequence only. Watch to the end to unlock
-              approval.
+              Illustrative review clip. Watch to the end to unlock approval.
             </p>
             <label>
               <input
@@ -473,7 +876,7 @@ function Order({ receipt: r }: { receipt: Receipt }) {
                 checked={checked}
                 onChange={(e) => check(e.target.checked)}
               />{" "}
-              I reviewed the sample and approve dispatch.
+              I reviewed the clip and approve dispatch.
             </label>
             <button disabled={!checked} onClick={() => update("approved")}>
               Approve packing
@@ -492,7 +895,8 @@ function Order({ receipt: r }: { receipt: Receipt }) {
   );
 }
 function App() {
-  const receipt = read<Receipt | null>("receipt", null);
+  const last = read<Receipt | null>("receipt", null);
+  const receipt = last?.member && last.email !== customer?.email ? null : last;
   const [cart, set] = useState<Cart>(() => {
     const bag = read<Cart>("bag", {});
     const p = products.find((p) => p.slug === params.get("slug"));
@@ -506,29 +910,42 @@ function App() {
   useEffect(() => {
     sessionStorage.setItem("vintage:bag", JSON.stringify(cart));
   }, [cart]);
+  if (path === "/checkout" && Object.values(cart).some((n) => n > 0))
+    return <Checkout cart={cart} change={set} />;
   return (
     <>
-      <header>SHOPPING DEMO · No real payments or orders</header>
+      <header>
+        From Guangzhou to the US, UK &amp; EU &nbsp; · &nbsp; Video review
+        before dispatch
+      </header>
       <main>
-        <nav>
+        <nav className="top">
           <a className="brand" href="/">
             Realism Thrift
           </a>
           <a href="/bales">Shop</a>
-          <a href="/guide">Guide</a>
+          <a className="minor" href="/guide">
+            Buying guide
+          </a>
           {receipt && <a href="/order">Order</a>}
-          <a href="/checkout">
-            Bag ({Object.values(cart).reduce((a, b) => a + b, 0)})
+          <a href={customer ? "/account" : "/account/login"}>
+            <UserRound size={19} /> {customer ? "Account" : "Sign in"}
+          </a>
+          <a href="/cart">
+            <ShoppingBag size={19} /> Bag (
+            {Object.values(cart).reduce((a, b) => a + b, 0)})
           </a>
         </nav>
-        {path === "/checkout" ? (
-          <Checkout cart={cart} change={set} />
+        {path.startsWith("/account") ? (
+          <Account />
+        ) : path === "/cart" || path === "/checkout" ? (
+          <Bag cart={cart} change={set} />
         ) : path === "/order" || path.startsWith("/approve/") ? (
           receipt ? (
             <Order receipt={receipt} />
           ) : (
             <section>
-              <h2>Place a demo order to preview inspection.</h2>
+              <h2>Your packing review will appear here after checkout.</h2>
               <a href="/bales">Shop now →</a>
             </section>
           )
@@ -546,8 +963,8 @@ function App() {
                 garment measurements and condition on each listing.
               </p>
               <p>
-                Try delivery estimates, a simulated card payment and packing
-                review in this tab.
+                See the delivered price at checkout and review your pack before
+                it ships.
               </p>
               <a className="btn" href="/bales">
                 Shop packs →
@@ -570,7 +987,7 @@ function App() {
                     (cart[p.skuCode] || 0) + 1,
                   ),
                 },
-                "/checkout",
+                "/cart",
               )
             }
           />

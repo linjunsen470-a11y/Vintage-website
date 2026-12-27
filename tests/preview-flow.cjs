@@ -33,35 +33,61 @@ async function test() {
             .first()
             .evaluate((e) => e.naturalWidth > 0),
         );
+        await click("Sign in");
+        await click("Create account");
+        await page.getByRole("button", { name: "Create account" }).click();
+        async function verify() {
+          const pin = await page.locator("details b").innerText();
+          await page.locator("[name=pin]").fill(pin);
+          await click("Verify & continue");
+        }
+        await verify();
+        await click("Sign out");
+        await page.getByRole("button", { name: "Continue" }).click();
+        await verify();
+        await text("Welcome, Alex").waitFor();
+        if (width === 390) await click("Sign out");
+        await page.goto(base + "/bales");
         await page.locator(".grid a").first().click();
         await click("Add to bag");
-        await text(/Vendure|Offline/).waitFor();
-        assert(await text("Continue to card").isEnabled());
-        await text("Total · USD").waitFor();
-        await click("Add another pack");
+        await click("Continue shopping");
         await page.locator(".grid button").nth(1).click();
-        await page.locator(".line").nth(1).waitFor();
-        await page.locator("input[type=text],input:not([type])").fill("!");
-        await text("Check your postal").waitFor();
-        assert(await text("Continue to card").isDisabled());
-        await page.locator("select").selectOption("GB");
-        await page.locator("input[type=radio]").nth(1).check();
-        await text("Total · GBP").waitFor();
-        await text(/Vendure|Offline/).waitFor();
-        console.log(width, await text(/Vendure|Offline/).innerText());
+        await page.locator(".item").nth(1).waitFor();
         await fits();
-        await click("Continue to card");
-        await click("Simulate decline");
-        await text("Card declined").waitFor();
-        await page.getByRole("button", { name: /Retry/ }).click();
+        await page.getByRole("link", { name: /^Checkout/ }).click();
+        await text("Pay now").waitFor();
+        await fits();
+        if (process.env.SHOTS)
+          await page.screenshot({
+            path: "/tmp/pay" + width + ".jpg",
+            fullPage: true,
+          });
+        await page.getByLabel("ZIP code").fill("!");
+        assert(await page.locator(".payNow").isDisabled());
+        await page.getByLabel("Country / region").selectOption("GB");
+        await page.locator("input[type=radio]").nth(1).check();
+        await text("Pay now").waitFor();
+        if (width === 390) await page.locator(".expand").click();
+        await text("GBP").waitFor();
+        console.log(
+          width,
+          await page.locator(".grand").innerText(),
+          "fallback",
+          await text("Live quote unavailable").count(),
+        );
+        await page.getByLabel("Saved test card").selectOption("Mastercard");
+        await click("Pay now");
+        await text("Your card was declined").waitFor();
+        await page.getByLabel("Saved test card").selectOption("Visa");
+        await click("Pay now");
         await click("Report an issue");
         await text("Shipment on hold").waitFor();
         assert(await text("Approve packing").isDisabled());
         await page.locator("video").evaluate((v) => v.play());
         await page.locator("input[type=checkbox]").check();
         await click("Approve packing");
-        await click("Simulate dispatch");
-        await text("DEMO-GZ-001").waitFor();
+        await click("View shipping update");
+        await text("GZ-RT").waitFor();
         await fits();
         console.log(width, "passed");
       }),
