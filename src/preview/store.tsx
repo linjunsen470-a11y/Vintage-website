@@ -14,6 +14,7 @@ import {
 } from "../lib/market-pricing";
 import "./store.css";
 import { Examples } from "./examples";
+import { TestShop } from "./test-shop";
 
 type Spec = Pick<
   SeedProduct,
@@ -1142,6 +1143,7 @@ function App() {
           />
         )}
         <footer>
+          <a href="/test">Test checkout</a> ·{" "}
           Realism Thrift · Retail &nbsp; / &nbsp;{" "}
           <a href="/bulk">Bulk orders</a> ·{" "}
           <a href="https://realismthrift.com/">Our wholesale site ↗</a>
@@ -1177,7 +1179,7 @@ async function openShop() {
       if (!products.some((p) => p.skuCode === sku)) delete bag[sku];
     sessionStorage.setItem("vintage:bag", JSON.stringify(bag));
   }
-  root.render(<App />);
+  root.render(path === "/test" ? <TestShop packs={products} /> : <App />);
 }
 openShop().catch(() =>
   root.render(

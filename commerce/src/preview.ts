@@ -1,7 +1,9 @@
 import "reflect-metadata";
+import { testShop } from "./test-shop";
 import { adminProxy } from "./preview-admin";
 import {
   bootstrap,
+  dummyPaymentHandler,
   JobQueueService,
   RequestContextService,
   SessionService,
@@ -27,6 +29,7 @@ async function start() {
   const internalPort = Number(process.env.PORT || 3000) + 1;
   const app = await bootstrap({
     ...config,
+    paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] },
     apiOptions: {
       ...config.apiOptions,
       hostname: "127.0.0.1",
@@ -37,8 +40,10 @@ async function start() {
       ...config.authOptions,
       tokenMethod: "bearer",
       sessionDuration: "4h",
+      requireVerification: false,
     },
   });
+  const shop = testShop(app);
   const admin = adminProxy(
     app.get(TransactionalConnection),
     app.get(RequestContextService),
@@ -51,7 +56,7 @@ async function start() {
   async function prices() {
     const rows = await repo.find({
       where: { currencyCode: CurrencyCode.USD },
-      relations: ["variant"],
+      relations: ["variant", "variant.stockLevels"],
     });
     return new Map(
       rows
@@ -89,6 +94,9 @@ async function start() {
         {
           sku,
           price: row.price,
+          stockCount: Math.max(0, row.variant.stockLevels.reduce(
+            (n, level) => n + level.stockOnHand - level.stockAllocated, 0,
+          )),
           weightKg,
           pieceCountMin,
           pieceCountMax,
@@ -117,6 +125,7 @@ async function start() {
       );
       if (pathname.startsWith("/admin/") || pathname === "/admin-api")
         return await admin(req, res, pathname);
+      if (pathname === "/test") return await shop(req, res);
       if (req.method !== "GET") return fail(405);
       if (pathname === "/health") return res.end('{"ready":true}');
       if (pathname === "/catalog")
@@ -136,13 +145,12 @@ async function start() {
         return fail(400);
       const seen = new Set<string>();
       for (const line of lines) {
-        const [sku, n] = line.split(":");
+        const [sku] = line.split(":");
         const b = bales.find((b) => b.sku === sku);
         if (
           !b ||
           seen.has(sku) ||
-          !/^RTG-[A-Z0-9-]+:[1-9]\d?$/.test(line) ||
-          Number(n) > b.stock
+          !/^RTG-[A-Z0-9-]+:[1-9]\d?$/.test(line)
         )
           return fail(400);
         seen.add(sku);
@@ -151,7 +159,7 @@ async function start() {
       const specs = lines.map((line) =>
         live.find((p) => p.sku === line.split(":")[0]),
       );
-      if (specs.some((p) => !p)) return fail(409);
+      if (specs.some((p, i) => !p || Number(lines[i].split(":")[1]) > p.stockCount)) return fail(409);
       const items = specs.map((spec, i) => ({
         quantity: Number(lines[i].split(":")[1]),
         baseProductPriceUsdCents: spec!.price,
