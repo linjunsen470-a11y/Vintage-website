@@ -346,6 +346,18 @@ export function getMarketByCountry(
  *   - UK (GBP) & EU 27 (EUR): VAT-inclusive displayed pricing (`pricesIncludeTax: true`)
  *   - US (USD): Pre-tax displayed pricing (`pricesIncludeTax: false`), sales tax estimated by ZIP/State
  */
+export const UNIFIED_VAT_RETAIL_BASELINE_PERCENT = 20;
+
+export function computeUnifiedVatInclusiveUnitMinor(
+  baseUsdCents: number,
+  currency: "GBP" | "EUR",
+  fx: FxRatesConfig = getFxRatesFromEnv()
+): number {
+  const baseMinor = convertUsdCents(baseUsdCents, currency, fx, true);
+  const multiplier = 1 + UNIFIED_VAT_RETAIL_BASELINE_PERCENT / 100;
+  return Math.round((baseMinor * multiplier) / 100) * 100;
+}
+
 export function calculateBaleDeliveryQuote(params: {
   countryCode: string;
   postalCode: string;
@@ -365,6 +377,7 @@ export function calculateBaleDeliveryQuote(params: {
   const postal = resolvePostalCode(market.code, params.postalCode);
 
   let productUsdCents = 0;
+  let productUnifiedVatInclMinor = 0;
   let standardShippingUsdCents = 0;
   let expressShippingUsdCents = 0;
   let remoteUsdCents = 0;
@@ -375,6 +388,14 @@ export function calculateBaleDeliveryQuote(params: {
   for (const item of params.items) {
     const qty = Math.max(1, Math.floor(item.quantity));
     productUsdCents += item.baseProductPriceUsdCents * qty;
+    if (market.pricesIncludeTax && (currency === "GBP" || currency === "EUR")) {
+      productUnifiedVatInclMinor +=
+        computeUnifiedVatInclusiveUnitMinor(
+          item.baseProductPriceUsdCents,
+          currency,
+          fx
+        ) * qty;
+    }
 
     const rateRow =
       FORWARDER_RATE_TABLE.find(
@@ -418,11 +439,18 @@ export function calculateBaleDeliveryQuote(params: {
     params.speed === "express" ? shippingExpressMinor : shippingStandardMinor;
 
   if (market.pricesIncludeTax) {
-    // UK & EU: Displayed product price & delivery ALREADY include local VAT.
-    // Extract embedded VAT portion transparently for invoice & receipt display.
+    // UK & EU: Unified VAT-inclusive retail pricing matches the seeded Vendure
+    // GBP / EUR channels across all EU member states; embedded VAT is then
+    // extracted using the destination country's standard VAT rate.
     const vatRate = market.standardVatRatePercent;
     const vatMultiplier = 1 + vatRate / 100;
-    const productInclVatMinor = Math.round((productBaseMinor * vatMultiplier) / 100) * 100;
+    const productInclVatMinor =
+      currency === "GBP" || currency === "EUR"
+        ? productUnifiedVatInclMinor
+        : Math.round(
+            (productBaseMinor * (1 + UNIFIED_VAT_RETAIL_BASELINE_PERCENT / 100)) /
+              100
+          ) * 100;
     const grossTotalMinor = productInclVatMinor + selectedShippingMinor;
     const embeddedVatMinor = Math.round(
       grossTotalMinor - grossTotalMinor / vatMultiplier

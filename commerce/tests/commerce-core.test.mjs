@@ -22,7 +22,10 @@ import {
   resolveOceanpaymentTerminal,
 } from "../dist/plugins/oceanpayment/oceanpayment.crypto.js";
 import { oceanpaymentHandler } from "../dist/plugins/oceanpayment/oceanpayment.handler.js";
-import { baleInspectionOrderProcess } from "../dist/plugins/bale-inspection/bale-inspection.process.js";
+import {
+  baleInspectionFulfillmentProcess,
+  baleInspectionOrderProcess,
+} from "../dist/plugins/bale-inspection/bale-inspection.process.js";
 import { evaluateLineApprovalCoverage } from "../dist/plugins/bale-inspection/bale-inspection.service.js";
 import { assertProductionConfig } from "../dist/vendure-config.js";
 
@@ -72,7 +75,7 @@ test("normalizes UK postcodes and flags Highlands/Islands/NI remote surcharge", 
   assert.equal(belfast.isRemote, true);
 });
 
-test("calculates US pre-tax (explicit nexus) vs UK/EU VAT-inclusive quotes without double-charging", () => {
+test("calculates US pre-tax (explicit nexus) vs UK/EU unified VAT-inclusive quotes without double-charging", () => {
   const items = [{ weightKg: 18, baseProductPriceUsdCents: 21000, quantity: 1 }];
 
   // US with empty nexus list: collects $0 sales tax (matches Vendure 0% US seed)
@@ -120,23 +123,35 @@ test("calculates US pre-tax (explicit nexus) vs UK/EU VAT-inclusive quotes witho
   );
   assert.ok(ukQuote.taxAmountMinor > 0);
 
-  // France (Paris 75003): EUR VAT-inclusive (20% French VAT embedded)
+  // France (Paris 75003, 20% VAT) & Germany (Berlin 10115, 19% VAT):
+  // Unified EU EUR retail product price (€235) and total (€422) match Vendure EU channel,
+  // while embedded VAT reflects each destination member state's rate.
   const frQuote = calculateBaleDeliveryQuote({
     countryCode: "FR",
     postalCode: "75003",
     speed: "express",
     items,
   });
+  const deQuote = calculateBaleDeliveryQuote({
+    countryCode: "DE",
+    postalCode: "10115",
+    speed: "express",
+    items,
+  });
   assert.equal(frQuote.currency, "EUR");
+  assert.equal(deQuote.currency, "EUR");
   assert.equal(frQuote.pricesIncludeTax, true);
+  assert.equal(deQuote.pricesIncludeTax, true);
+  assert.equal(frQuote.productSubtotalMinor, 23500);
+  assert.equal(deQuote.productSubtotalMinor, 23500);
+  assert.equal(frQuote.grandTotalMinor, 42200);
+  assert.equal(deQuote.grandTotalMinor, 42200);
   assert.equal(frQuote.taxRatePercent, 20);
-  assert.equal(
-    frQuote.grandTotalMinor,
-    frQuote.productSubtotalMinor + frQuote.selectedShippingMinor
-  );
+  assert.equal(deQuote.taxRatePercent, 19);
+  assert.notEqual(frQuote.taxAmountMinor, deQuote.taxAmountMinor);
 });
 
-test("validates merged Vendure order state machine from Created through inspection to Delivered", async () => {
+test("validates merged Vendure order state machine, ArrangingPayment ZIP guard, and FulfillmentProcess guard", async () => {
   const merged = mergeTransitionDefinitions(
     defaultOrderProcess.transitions,
     baleInspectionOrderProcess.transitions
@@ -153,7 +168,39 @@ test("validates merged Vendure order state machine from Created through inspecti
   assert.ok(!merged.PaymentSettled.to.includes("Shipped"));
   assert.ok(merged.InspectionApproved.to.includes("Shipped"));
 
-  // Guard blocks direct shipment from unapproved states
+  // Guard blocks ArrangingPayment when ZIP/postal code is missing or invalid
+  const missingZip = await baleInspectionOrderProcess.onTransitionStart?.(
+    "AddingItems",
+    "ArrangingPayment",
+    {
+      ctx: {},
+      order: {
+        id: "1",
+        shippingAddress: { countryCode: "US", postalCode: "" },
+        shippingLines: [{ id: "1" }],
+        lines: [],
+      },
+    }
+  );
+  assert.equal(typeof missingZip, "string");
+  assert.match(String(missingZip), /ZIP \/ postal code/i);
+
+  const validZip = await baleInspectionOrderProcess.onTransitionStart?.(
+    "AddingItems",
+    "ArrangingPayment",
+    {
+      ctx: {},
+      order: {
+        id: "1",
+        shippingAddress: { countryCode: "US", postalCode: "99501" },
+        shippingLines: [{ id: "1" }],
+        lines: [],
+      },
+    }
+  );
+  assert.equal(validZip, undefined);
+
+  // Guard blocks direct shipment from unapproved states on Order
   const blocked = await baleInspectionOrderProcess.onTransitionStart?.(
     "AwaitingBuyerApproval",
     "Shipped",
@@ -175,6 +222,19 @@ test("validates merged Vendure order state machine from Created through inspecti
     }
   );
   assert.equal(allowedPartial, undefined);
+
+  // FulfillmentProcess blocks Shipped & Delivered transitions on unapproved orders
+  const blockedFulfillment = await baleInspectionFulfillmentProcess.onTransitionStart?.(
+    "Pending",
+    "Shipped",
+    {
+      ctx: {},
+      fulfillment: { id: "10" },
+      orders: [{ id: "1", code: "ORD-UNAPPROVED", state: "PaymentSettled", lines: [] }],
+    }
+  );
+  assert.equal(typeof blockedFulfillment, "string");
+  assert.match(String(blockedFulfillment), /Blocked fulfillment transition/i);
 });
 
 test("validates storefront QUOTE_BALE_DELIVERY_QUERY against ZipFreightTaxPlugin GraphQL schema", () => {

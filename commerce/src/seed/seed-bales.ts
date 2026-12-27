@@ -8,6 +8,7 @@ import {
   PaymentMethodService,
   ProductService,
   ProductVariant,
+  ProductVariantPrice,
   ProductVariantService,
   RequestContextService,
   ShippingMethodService,
@@ -22,8 +23,7 @@ import {
 } from "@vendure/core";
 import {
   SUPPORTED_MARKETS,
-  convertUsdCents,
-  getFxRatesFromEnv,
+  computeUnifiedVatInclusiveUnitMinor,
 } from "../plugins/zip-freight-tax/rates-and-rules";
 import { config } from "../vendure-config";
 
@@ -32,7 +32,7 @@ import { config } from "../vendure-config";
  * Markets:
  * - US channel (default): USD, pricesIncludeTax = false (pre-tax)
  * - UK channel (realismthrift-uk): GBP, pricesIncludeTax = true (20% UK VAT included)
- * - EU channel (realismthrift-eu): EUR, pricesIncludeTax = true (EU baseline 20% VAT included)
+ * - EU channel (realismthrift-eu): EUR, pricesIncludeTax = true (unified EU EUR VAT-inclusive retail price)
  */
 const INITIAL_BALES = [
   { sku: "RTG-HD-18A", slug: "heavyweight-90s-hoodies-trial-18kg", title: "90s Heavyweight Pullover Hoodies (18 kg)", weightKg: 18, minPcs: 28, maxPcs: 34, grade: "Cream / Grade A", baseUsdCents: 21000, stock: 14 },
@@ -48,16 +48,6 @@ const INITIAL_BALES = [
   { sku: "RTG-TR-45WK", slug: "carhartt-style-work-trousers-standard-45kg", title: "Heavy Canvas & Duck Work Trousers (45 kg)", weightKg: 45, minPcs: 54, maxPcs: 66, grade: "Grade A/B", baseUsdCents: 46000, stock: 5 },
   { sku: "RTG-TR-45DN", slug: "relaxed-vintage-denim-standard-45kg", title: "Relaxed & Carpenter Vintage Denim (45 kg)", weightKg: 45, minPcs: 58, maxPcs: 70, grade: "Grade A", baseUsdCents: 42500, stock: 8 },
 ];
-
-function computeVatInclMinor(
-  baseUsdCents: number,
-  currency: "GBP" | "EUR",
-  vatRatePercent: number
-): number {
-  const fx = getFxRatesFromEnv();
-  const baseMinor = convertUsdCents(baseUsdCents, currency, fx, true);
-  return Math.round((baseMinor * (1 + vatRatePercent / 100)) / 100) * 100;
-}
 
 async function seed() {
   const isProd =
@@ -311,39 +301,82 @@ async function seed() {
     allVariantIds.push(variant.id);
     ukVariantPriceUpdates.push({
       id: variant.id,
-      price: computeVatInclMinor(bale.baseUsdCents, "GBP", 20),
+      price: computeUnifiedVatInclusiveUnitMinor(bale.baseUsdCents, "GBP"),
     });
     euVariantPriceUpdates.push({
       id: variant.id,
-      price: computeVatInclMinor(bale.baseUsdCents, "EUR", 20),
+      price: computeUnifiedVatInclusiveUnitMinor(bale.baseUsdCents, "EUR"),
     });
   }
 
-  // Assign all stock locations, 12 products, and 12 variants to UK & EU channels, then set GBP/EUR VAT-inclusive prices
+  // Assign stock locations, products, and missing variants to UK & EU channels.
+  // Only initialize GBP/EUR channel prices when a variant does not already have
+  // a positive price in that channel so re-running seed never overwrites operator edits.
   const stockLocationService = app.get(StockLocationService);
   const stockLocations = await stockLocationService.findAll(ctx);
   const stockLocationIds = stockLocations.items.map((loc) => loc.id);
+  const variantPriceRepo = connection.rawConnection.getRepository(
+    ProductVariantPrice
+  );
 
-  for (const marketChannel of [ukChannel, euChannel]) {
+  for (const { marketChannel, marketCtx, priceUpdates } of [
+    {
+      marketChannel: ukChannel,
+      marketCtx: ukCtx,
+      priceUpdates: ukVariantPriceUpdates,
+    },
+    {
+      marketChannel: euChannel,
+      marketCtx: euCtx,
+      priceUpdates: euVariantPriceUpdates,
+    },
+  ]) {
     if (stockLocationIds.length > 0) {
       await stockLocationService.assignStockLocationsToChannel(ctx, {
         stockLocationIds,
         channelId: marketChannel.id,
       });
     }
-    await productService.assignProductsToChannel(ctx, {
-      productIds: allProductIds,
-      channelId: marketChannel.id,
-    });
-    await variantService.assignProductVariantsToChannel(ctx, {
-      productVariantIds: allVariantIds,
-      channelId: marketChannel.id,
-      priceFactor: 1,
-    });
-  }
 
-  await variantService.update(ukCtx, ukVariantPriceUpdates);
-  await variantService.update(euCtx, euVariantPriceUpdates);
+    // Snapshot existing channel prices BEFORE assigning products/variants, because
+    // assignProductsToChannel copies default USD prices into new channel rows.
+    const existingChannelPrices = await variantPriceRepo.find({
+      where: { channelId: marketChannel.id },
+      relations: ["variant"],
+    });
+    const pricedVariantIds = new Set(
+      existingChannelPrices
+        .filter((row) => Number(row.price) > 0 && row.variant)
+        .map((row) => String(row.variant.id))
+    );
+    const assignedVariantIds = new Set(
+      existingChannelPrices
+        .filter((row) => row.variant)
+        .map((row) => String(row.variant.id))
+    );
+
+    const missingVariantAssignments = allVariantIds.filter(
+      (id) => !assignedVariantIds.has(String(id))
+    );
+    if (missingVariantAssignments.length > 0) {
+      await productService.assignProductsToChannel(ctx, {
+        productIds: allProductIds,
+        channelId: marketChannel.id,
+      });
+      await variantService.assignProductVariantsToChannel(ctx, {
+        productVariantIds: missingVariantAssignments,
+        channelId: marketChannel.id,
+        priceFactor: 1,
+      });
+    }
+
+    const missingPriceUpdates = priceUpdates.filter(
+      (update) => !pricedVariantIds.has(String(update.id))
+    );
+    if (missingPriceUpdates.length > 0) {
+      await variantService.update(marketCtx, missingPriceUpdates);
+    }
+  }
 
   // 6. Idempotently seed Standard Delivery & Express Delivery shipping methods across all 3 channels
   const existingShippingMethods = await shippingMethodService.findAll(ctx, {

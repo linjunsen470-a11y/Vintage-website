@@ -442,11 +442,30 @@ export function calculateMarketQuote(params: {
   const selectedShippingMinor =
     params.speed === "express" ? shippingExpressMinor : shippingStandardMinor;
 
+  const UNIFIED_VAT_RETAIL_BASELINE_PERCENT = 20;
+  let productUnifiedVatInclMinor = 0;
+  if (market.pricesIncludeTax) {
+    for (const item of params.items) {
+      const qty = Math.max(1, Math.floor(item.quantity));
+      const unitBaseMinor = convertUsdCents(
+        item.baseProductPriceUsdCents,
+        currency,
+        fx,
+        true
+      );
+      const unitInclVatMinor =
+        Math.round(
+          (unitBaseMinor * (1 + UNIFIED_VAT_RETAIL_BASELINE_PERCENT / 100)) /
+            100
+        ) * 100;
+      productUnifiedVatInclMinor += unitInclVatMinor * qty;
+    }
+  }
+
   if (market.pricesIncludeTax) {
     const vatRate = market.standardVatRatePercent;
     const vatMultiplier = 1 + vatRate / 100;
-    const productInclVatMinor =
-      Math.round((productBaseMinor * vatMultiplier) / 100) * 100;
+    const productInclVatMinor = productUnifiedVatInclMinor;
     const grandTotalMinor = productInclVatMinor + selectedShippingMinor;
     const embeddedVatMinor = Math.round(
       grandTotalMinor - grandTotalMinor / vatMultiplier

@@ -5,13 +5,17 @@ import {
   DefaultSearchPlugin,
   LanguageCode,
   VendureConfig,
+  defaultFulfillmentProcess,
   defaultOrderProcess,
   defaultShippingCalculator,
   defaultShippingEligibilityChecker,
   dummyPaymentHandler,
 } from "@vendure/core";
 import path from "node:path";
-import { baleInspectionOrderProcess } from "./plugins/bale-inspection/bale-inspection.process";
+import {
+  baleInspectionFulfillmentProcess,
+  baleInspectionOrderProcess,
+} from "./plugins/bale-inspection/bale-inspection.process";
 import { BaleInspectionPlugin } from "./plugins/bale-inspection/bale-inspection.plugin";
 import { oceanpaymentHandler } from "./plugins/oceanpayment/oceanpayment.handler";
 import { OceanpaymentPlugin } from "./plugins/oceanpayment/oceanpayment.plugin";
@@ -153,6 +157,7 @@ export const config: VendureConfig = {
       defaultShippingCalculator,
       zipForwarderShippingCalculator,
     ],
+    process: [defaultFulfillmentProcess, baleInspectionFulfillmentProcess],
   },
   taxOptions: {
     taxLineCalculationStrategy: new MarketAwareTaxLineCalculationStrategy(),
