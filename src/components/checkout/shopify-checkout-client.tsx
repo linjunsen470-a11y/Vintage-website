@@ -319,19 +319,55 @@ export function ShopifyCheckoutClient({
 
   if (!liveProduct) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
-        <h1 className="font-serif text-3xl font-medium text-ink">
-          {hasExplicitQuerySlug ? "This bale is unavailable" : "No bales available for checkout"}
-        </h1>
-        <p className="mt-3 text-sm text-ink-muted">
-          Return to the catalog to inspect current Guangzhou floor stock.
-        </p>
-        <Link
-          href="/bales"
-          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-[2px] border border-forest bg-forest px-5 py-2.5 text-sm font-medium text-paper hover:bg-forest-hover"
+      <div className="flex min-h-dvh flex-col bg-paper text-ink">
+        <header className="border-b border-rule bg-paper-ledger">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+            <Link
+              href="/"
+              className="wordmark focus-visible:outline-2 focus-visible:outline-forest"
+            >
+              <Image
+                src="/realism/mark.webp"
+                width={36}
+                height={36}
+                alt=""
+                priority
+              />
+              <span>
+                RealismThrift
+                <small>GLOBAL RETAIL · CHECKOUT</small>
+              </span>
+            </Link>
+            <Link
+              href="/bales"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-[2px] border border-rule bg-paper px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink hover:text-forest"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              <span>Return to shop</span>
+            </Link>
+          </div>
+        </header>
+
+        <main
+          id="main-content"
+          className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center px-4 py-16 text-center"
         >
-          Browse bale catalog
-        </Link>
+          <h1 className="font-serif text-3xl font-medium text-ink">
+            {hasExplicitQuerySlug
+              ? "This bale is unavailable"
+              : "No bales available for checkout"}
+          </h1>
+          <p className="mt-3 max-w-md text-sm text-ink-muted">
+            Return to the catalog to inspect current Guangzhou floor stock and
+            select an available vintage bale.
+          </p>
+          <Link
+            href="/bales"
+            className="mt-6 inline-flex min-h-11 items-center justify-center rounded-[2px] border border-forest bg-forest px-5 py-2.5 text-sm font-medium text-paper hover:bg-forest-hover"
+          >
+            Browse bale catalog
+          </Link>
+        </main>
       </div>
     );
   }
