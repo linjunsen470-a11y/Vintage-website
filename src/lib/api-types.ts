@@ -1,4 +1,4 @@
-import type { DestinationRegion, ShippingMethod } from "./catalog";
+import type { BaleProduct, DestinationRegion, ShippingMethod } from "./catalog";
 
 export type OrderStatus =
   | "pending_payment"
@@ -13,12 +13,22 @@ export interface CheckoutRequestBody {
   quantity: number;
   shippingMethod: ShippingMethod;
   destinationRegion: DestinationRegion;
+  expectedTotalUsd?: number;
   buyerName: string;
   buyerEmail: string;
   buyerWhatsapp: string;
   companyName?: string;
   shippingAddress: string;
   notes?: string;
+}
+
+export interface CheckoutConflictBody {
+  error: string;
+  code: "PRICE_CHANGED" | "INSUFFICIENT_STOCK" | "PRODUCT_INACTIVE";
+  expectedTotalUsd?: number;
+  currentTotalUsd?: number;
+  availableStock?: number;
+  updatedProduct?: BaleProduct;
 }
 
 export interface CheckoutResponseBody {

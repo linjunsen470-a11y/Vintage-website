@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getApprovalByToken, recordVideoApproval } from "@/db";
+import { DomainError, getApprovalByToken, recordVideoApproval } from "@/db";
 import type { ApprovalConfirmResponse } from "@/lib/api-types";
 import { sendVideoApprovedEmail } from "@/lib/email";
 
@@ -48,6 +48,12 @@ export async function GET(
       },
     });
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:
@@ -125,6 +131,12 @@ export async function POST(
       },
     });
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:

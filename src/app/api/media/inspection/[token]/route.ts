@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getApprovalByToken, getCfEnv } from "@/db";
+import { DomainError, getApprovalByToken, getCfEnv } from "@/db";
 import { streamR2Object } from "@/lib/r2";
 
 /**
@@ -50,6 +50,12 @@ export async function GET(
 
     return streamR2Object(env.MEDIA, r2ObjectKey, request);
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
     return NextResponse.json(
       {
         error:

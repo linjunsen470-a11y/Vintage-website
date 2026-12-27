@@ -1,11 +1,23 @@
 import { NextResponse } from "next/server";
-import { getCfEnv, markOrderPaid } from "@/db";
-import { getPaymentProvider } from "@/lib/payments";
+import { DomainError, getCfEnv, markOrderPaid } from "@/db";
+import { getWebhookPaymentProvider } from "@/lib/payments";
 
 export async function POST(request: Request) {
   try {
     const env = await getCfEnv();
-    const provider = getPaymentProvider(env);
+    const provider = getWebhookPaymentProvider(env);
+
+    if (!provider) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Payment webhook endpoint is disabled until a payment provider is configured.",
+        },
+        { status: 503 }
+      );
+    }
+
     const verification = await provider.verifyWebhook(request);
 
     if (!verification.valid) {
@@ -34,10 +46,13 @@ export async function POST(request: Request) {
       });
     }
 
-    const { order, storageMode } = await markOrderPaid({
+    const { order, alreadyPaid, storageMode } = await markOrderPaid({
       orderId: verification.orderId,
       orderNumber: verification.orderNumber,
       paymentReference: verification.paymentReference,
+      expectedProvider: verification.provider,
+      amountUsd: verification.amountUsd,
+      currency: verification.currency,
     });
 
     if (!order) {
@@ -65,9 +80,20 @@ export async function POST(request: Request) {
       orderNumber: order.orderNumber,
       status: order.status,
       paymentReference: order.paymentReference,
+      alreadyPaid,
       storageMode,
     });
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: err.code,
+          error: err.message,
+        },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         ok: false,

@@ -14,10 +14,10 @@ Factory-direct vintage hoodie and trouser bale storefront built on Next.js App R
 - `/admin` — Minimalist operations console protected by Cloudflare Zero Trust Access for stock/price edits, order inspection status, direct-to-R2 presigned video uploads, and bulk inquiries
 
 ### Cloudflare Serverless Backend
-- **Database (D1 + Drizzle)**: `src/db/schema.ts` defines `products`, `orders`, `video_approvals`, and `bulk_inquiries` with migrations in `drizzle/0000_initial.sql` and seed data in `drizzle/seed.sql`. Gracefully falls back to an in-memory catalog store when D1 is unprovisioned in local dev/preview.
-- **Private Media (R2 + `aws4fetch`)**: Admin video uploads request a 10-minute presigned PUT URL from `POST /api/admin/upload-url` and upload directly from browser to R2 (zero Worker binary proxying). Inspection videos remain private and stream only through `GET /api/media/inspection/[token]`.
-- **Transactional Email (Resend)**: `src/lib/email.ts` sends order confirmation, inspection video ready, approval audit receipt, and bulk inquiry alerts (safe no-op when `RESEND_API_KEY` is unset).
-- **Payments (`PaymentProvider`)**: `src/lib/payments/` isolates `MockPaymentProvider` (active by default) and `OceanpaymentProvider` (SHA-256 request signing, hosted redirect/embed payload builder, and verified async webhook handler).
+- **Database (D1 + Drizzle)**: `src/db/schema.ts` defines `products`, `orders`, `video_approvals`, and `bulk_inquiries` with migrations in `drizzle/0000_initial.sql`, idempotent catalog seed in `drizzle/seed.sql` (`INSERT OR IGNORE`), and local-only demo fixtures in `drizzle/seed.dev.sql`. When D1 is bound, database errors fail loudly without falling back to memory; in-memory storage is restricted to explicit local development when `DB` is unbound.
+- **Private Media (R2 + `aws4fetch`)**: Admin video uploads request a 10-minute presigned PUT URL from `POST /api/admin/upload-url` and upload directly from browser to R2 (zero Worker binary proxying). Orders only enter `video_ready` after payment and R2 `head()` object verification; buyer sign-off locks evidence and preserves prior audit records if a video is replaced. Inspection videos remain private and stream only through `GET /api/media/inspection/[token]`.
+- **Transactional Email (Resend)**: `src/lib/email.ts` sends order confirmation, inspection video ready, approval audit receipt, and bulk inquiry alerts after database commits succeed (safe no-op when `RESEND_API_KEY` is unset).
+- **Payments (`PaymentProvider`)**: `src/lib/payments/` isolates `MockPaymentProvider` (explicit local/test opt-in only; signed webhooks require `ALLOW_MOCK_PAYMENTS=true` + `MOCK_WEBHOOK_SECRET`) and `OceanpaymentProvider` (SHA-256 request signing, hosted redirect/embed payload builder, and verified async webhook handler). Production fails closed if payment credentials are incomplete.
 
 ## Local Setup
 
@@ -39,6 +39,7 @@ No external cloud credentials are required to run locally or build the Worker bu
    pnpm exec wrangler d1 execute realism-thrift-db --remote --file=drizzle/0000_initial.sql
    pnpm exec wrangler d1 execute realism-thrift-db --remote --file=drizzle/seed.sql
    ```
+   `drizzle/seed.sql` uses `INSERT OR IGNORE` for catalog SKUs only and never overwrites live pricing, stock, or active flags. Optional local demo data lives separately in `drizzle/seed.dev.sql` (local only).
 2. **Create private R2 bucket** and configure CORS to allow `PUT` from `https://realismthriftglobal.com`:
    ```sh
    pnpm exec wrangler r2 bucket create realism-thrift-media

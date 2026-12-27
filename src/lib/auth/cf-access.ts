@@ -23,6 +23,7 @@ interface JwtPayload {
   aud?: string | string[];
   email?: string;
   exp?: number;
+  nbf?: number;
   iss?: string;
   sub?: string;
 }
@@ -58,11 +59,38 @@ function normalizeTeamDomain(raw: string): string {
   return raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
 }
 
-async function verifyCloudflareAccessJwt(
+function isLocalhostHost(headerSource: Pick<Headers, "get">): boolean {
+  const rawHost =
+    headerSource.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+    headerSource.get("host")?.trim() ||
+    "";
+  if (!rawHost) return false;
+  const hostWithoutPort = rawHost.startsWith("[")
+    ? rawHost.slice(0, rawHost.indexOf("]") + 1)
+    : rawHost.split(":")[0];
+  const normalized = hostWithoutPort.toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "[::1]"
+  );
+}
+
+export async function verifyCloudflareAccessJwt(
   jwt: string,
   teamDomain: string,
-  expectedAud?: string
+  expectedAud: string
 ): Promise<{ valid: true; email?: string } | { valid: false; reason: string }> {
+  const cleanDomain = normalizeTeamDomain(teamDomain);
+  const trimmedAud = expectedAud.trim();
+  if (!cleanDomain || !trimmedAud) {
+    return {
+      valid: false,
+      reason:
+        "Cloudflare Access configuration is incomplete (CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD are required).",
+    };
+  }
+
   const parts = jwt.split(".");
   if (parts.length !== 3) {
     return { valid: false, reason: "Malformed Cf-Access-Jwt-Assertion token." };
@@ -75,26 +103,51 @@ async function verifyCloudflareAccessJwt(
     return { valid: false, reason: "Unable to parse Cloudflare Access JWT." };
   }
 
+  if (header.alg !== "RS256") {
+    return {
+      valid: false,
+      reason: "Unsupported Cloudflare Access JWT signing algorithm.",
+    };
+  }
+
   const nowSec = Math.floor(Date.now() / 1000);
-  if (typeof payload.exp === "number" && payload.exp < nowSec) {
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+    return {
+      valid: false,
+      reason: "Cloudflare Access JWT is missing a valid expiration (exp).",
+    };
+  }
+  if (payload.exp <= nowSec) {
     return { valid: false, reason: "Cloudflare Access session has expired." };
   }
 
-  const cleanDomain = normalizeTeamDomain(teamDomain);
-  const expectedIssuer = `https://${cleanDomain}`;
-  if (payload.iss && payload.iss.replace(/\/+$/, "") !== expectedIssuer) {
-    return { valid: false, reason: "Cloudflare Access issuer mismatch." };
+  if (
+    payload.nbf !== undefined &&
+    (typeof payload.nbf !== "number" ||
+      !Number.isFinite(payload.nbf) ||
+      payload.nbf > nowSec + 60)
+  ) {
+    return {
+      valid: false,
+      reason: "Cloudflare Access JWT is not valid yet (nbf).",
+    };
   }
 
-  if (expectedAud) {
-    const audList = Array.isArray(payload.aud)
-      ? payload.aud
-      : payload.aud
-        ? [payload.aud]
-        : [];
-    if (!audList.includes(expectedAud)) {
-      return { valid: false, reason: "Cloudflare Access audience (AUD) mismatch." };
-    }
+  const expectedIssuer = `https://${cleanDomain}`;
+  if (
+    typeof payload.iss !== "string" ||
+    payload.iss.replace(/\/+$/, "") !== expectedIssuer
+  ) {
+    return { valid: false, reason: "Cloudflare Access issuer (iss) mismatch." };
+  }
+
+  const audList = Array.isArray(payload.aud)
+    ? payload.aud
+    : typeof payload.aud === "string" && payload.aud.trim().length > 0
+      ? [payload.aud]
+      : [];
+  if (!audList.includes(trimmedAud)) {
+    return { valid: false, reason: "Cloudflare Access audience (AUD) mismatch." };
   }
 
   // Verify RS256 signature against Cloudflare Zero Trust team JWKS via Web Crypto
@@ -170,12 +223,38 @@ export async function verifyAdminHeaders(
     .get("cf-access-authenticated-user-email")
     ?.trim();
 
-  if (!env.CF_ACCESS_TEAM_DOMAIN) {
-    // Local development / unprovisioned preview bypass (explicitly badged in /admin)
+  const teamDomain = env.CF_ACCESS_TEAM_DOMAIN;
+  const aud = env.CF_ACCESS_AUD;
+
+  // Fail closed if only one of CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD is configured
+  if (Boolean(teamDomain) !== Boolean(aud)) {
     return {
-      authenticated: true,
-      email: emailHeader || "local-dev@realismthriftglobal.com",
-      mode: "dev-bypass",
+      authenticated: false,
+      status: 403,
+      error:
+        "Cloudflare Access configuration is incomplete. Both CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD must be set.",
+    };
+  }
+
+  // Neither Access variable is set: allow bypass ONLY in explicit local development
+  if (!teamDomain || !aud) {
+    const explicitLocalBypass =
+      env.ALLOW_LOCAL_DEV_BYPASS === "true" &&
+      (process.env.NODE_ENV === "development" || isLocalhostHost(headerSource));
+
+    if (explicitLocalBypass) {
+      return {
+        authenticated: true,
+        email: emailHeader || "local-dev@realismthriftglobal.com",
+        mode: "dev-bypass",
+      };
+    }
+
+    return {
+      authenticated: false,
+      status: 403,
+      error:
+        "Cloudflare Access is not configured. Set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD (or ALLOW_LOCAL_DEV_BYPASS=true for local development).",
     };
   }
 
@@ -188,11 +267,7 @@ export async function verifyAdminHeaders(
     };
   }
 
-  const verification = await verifyCloudflareAccessJwt(
-    jwt,
-    env.CF_ACCESS_TEAM_DOMAIN,
-    env.CF_ACCESS_AUD
-  );
+  const verification = await verifyCloudflareAccessJwt(jwt, teamDomain, aud);
 
   if (!verification.valid) {
     return {

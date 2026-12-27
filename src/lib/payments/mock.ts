@@ -7,8 +7,6 @@ import {
   type PaymentWebhookVerificationResult,
 } from "./types";
 
-const MOCK_WEBHOOK_SECRET = "realism-thrift-mock-webhook-v1";
-
 interface MockWebhookPayload {
   orderId?: string;
   orderNumber?: string;
@@ -17,12 +15,26 @@ interface MockWebhookPayload {
   signature?: string;
 }
 
+export async function computeMockWebhookSignature(params: {
+  orderKey: string;
+  status: string;
+  secret: string;
+}): Promise<string> {
+  return sha256Hex(`${params.orderKey}:${params.status}:${params.secret}`, true);
+}
+
 /**
- * Active local/staging mock checkout provider.
+ * Local/test mock checkout provider.
  * Isolated behind PaymentProvider so Oceanpayment drops in cleanly via PAYMENT_PROVIDER=oceanpayment.
+ * Webhooks strictly require an explicit MOCK_WEBHOOK_SECRET, a valid signature, and an explicit status.
  */
 export class MockPaymentProvider implements PaymentProvider {
   readonly name = "mock" as const;
+  private readonly webhookSecret?: string;
+
+  constructor(webhookSecret?: string) {
+    this.webhookSecret = webhookSecret?.trim() || undefined;
+  }
 
   async createCheckoutSession(
     input: CheckoutSessionInput
@@ -46,6 +58,15 @@ export class MockPaymentProvider implements PaymentProvider {
   async verifyWebhook(
     request: Request
   ): Promise<PaymentWebhookVerificationResult> {
+    if (!this.webhookSecret) {
+      return {
+        valid: false,
+        provider: "mock",
+        reason:
+          "Mock payment webhook is disabled because MOCK_WEBHOOK_SECRET is not configured.",
+      };
+    }
+
     let payload: MockWebhookPayload;
     try {
       payload = (await request.json()) as MockWebhookPayload;
@@ -57,7 +78,9 @@ export class MockPaymentProvider implements PaymentProvider {
       };
     }
 
-    if (!payload.orderId && !payload.orderNumber) {
+    const orderId = payload.orderId?.trim() || undefined;
+    const orderNumber = payload.orderNumber?.trim() || undefined;
+    if (!orderId && !orderNumber) {
       return {
         valid: false,
         provider: "mock",
@@ -65,27 +88,46 @@ export class MockPaymentProvider implements PaymentProvider {
       };
     }
 
-    if (payload.signature) {
-      const expected = await sha256Hex(
-        `${payload.orderNumber ?? payload.orderId}:${payload.status ?? "paid"}:${MOCK_WEBHOOK_SECRET}`
-      );
-      if (!constantTimeEqual(payload.signature.toUpperCase(), expected)) {
-        return {
-          valid: false,
-          provider: "mock",
-          reason: "Invalid mock webhook signature.",
-        };
-      }
+    const status = payload.status?.trim().toLowerCase();
+    if (status !== "paid" && status !== "failed") {
+      return {
+        valid: false,
+        provider: "mock",
+        reason: 'Mock webhook requires an explicit status of "paid" or "failed".',
+      };
     }
 
-    const paid = (payload.status ?? "paid").toLowerCase() === "paid";
+    const signature = payload.signature?.trim();
+    if (!signature) {
+      return {
+        valid: false,
+        provider: "mock",
+        reason: "Missing required signature in mock webhook payload.",
+      };
+    }
+
+    const orderKey = orderNumber ?? orderId!;
+    const expected = await computeMockWebhookSignature({
+      orderKey,
+      status,
+      secret: this.webhookSecret,
+    });
+    if (!constantTimeEqual(signature.toUpperCase(), expected)) {
+      return {
+        valid: false,
+        provider: "mock",
+        reason: "Invalid mock webhook signature.",
+      };
+    }
+
+    const paid = status === "paid";
     return {
       valid: true,
       provider: "mock",
-      orderId: payload.orderId,
-      orderNumber: payload.orderNumber,
+      orderId,
+      orderNumber,
       paymentReference:
-        payload.paymentReference ?? `MOCK-WH-${Date.now()}`,
+        payload.paymentReference?.trim() || `MOCK-WH-${orderKey}`,
       paid,
       statusCode: paid ? "1" : "0",
     };

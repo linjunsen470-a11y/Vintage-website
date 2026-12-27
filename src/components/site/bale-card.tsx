@@ -51,7 +51,9 @@ export function BaleCard({
           <Badge variant={bale.tier === "trial" ? "forest" : "default"}>
             {getCompactTierLabel(bale.tier)}
           </Badge>
-          {lowStock ? (
+          {bale.stockCount <= 0 ? (
+            <span className="stamp-seal">Sold out</span>
+          ) : lowStock ? (
             <span className="stamp-seal">{bale.stockCount} left</span>
           ) : (
             <span className="font-measurement text-xs text-ink-muted">

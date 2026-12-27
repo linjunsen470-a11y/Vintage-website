@@ -1,5 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
   drizzle,
   type AnyD1Database,
@@ -19,7 +19,10 @@ import {
   type ShippingMethod,
   type SizeDistributionBucket,
 } from "@/lib/catalog";
-import type { R2BucketBinding } from "@/lib/r2";
+import {
+  verifyInspectionVideoInR2,
+  type R2BucketBinding,
+} from "@/lib/r2";
 import * as schema from "./schema";
 
 interface AppCloudflareBindings {
@@ -40,6 +43,10 @@ interface AppCloudflareBindings {
   OCEANPAYMENT_API_URL?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  ALLOW_LOCAL_DEV_BYPASS?: string;
+  ALLOW_MOCK_PAYMENTS?: string;
+  MOCK_WEBHOOK_SECRET?: string;
+  CHECKOUT_RESERVATION_TTL_MINUTES?: string;
 }
 
 export type StorageMode = "d1" | "fallback";
@@ -50,6 +57,25 @@ export type BulkInquiryStatus =
   | "quoted"
   | "won"
   | "archived";
+
+export class DomainError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, unknown>
+  ) {
+    super(message);
+    this.name = "DomainError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
 
 export interface RuntimeEnv {
   DB?: AnyD1Database;
@@ -62,13 +88,17 @@ export interface RuntimeEnv {
   R2_BUCKET_NAME: string;
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
-  PAYMENT_PROVIDER: "mock" | "oceanpayment";
+  PAYMENT_PROVIDER?: "mock" | "oceanpayment";
   OCEANPAYMENT_ACCOUNT?: string;
   OCEANPAYMENT_TERMINAL?: string;
   OCEANPAYMENT_SECURE_CODE?: string;
   OCEANPAYMENT_API_URL: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  ALLOW_LOCAL_DEV_BYPASS?: string;
+  ALLOW_MOCK_PAYMENTS?: string;
+  MOCK_WEBHOOK_SECRET?: string;
+  CHECKOUT_RESERVATION_TTL_MINUTES: number;
 }
 
 export interface ProductMetadata {
@@ -80,6 +110,20 @@ export interface ProductMetadata {
   gradeBreakdown: GradeBreakdown;
   highlights: string[];
   inspectionNotes: string;
+}
+
+export interface VideoApprovalRecord {
+  id: string;
+  token: string;
+  r2ObjectKey: string | null;
+  videoPosterUrl: string;
+  videoNotes: string | null;
+  lotScaleWeightKg: number | null;
+  pieceCountVerified: number | null;
+  approvedAt: string | null;
+  approvedIp: string | null;
+  approvedUserAgent: string | null;
+  createdAt: string;
 }
 
 export interface OrderWithApproval {
@@ -105,19 +149,8 @@ export interface OrderWithApproval {
   status: OrderStatus;
   createdAt: string;
   updatedAt: string;
-  approval: {
-    id: string;
-    token: string;
-    r2ObjectKey: string | null;
-    videoPosterUrl: string;
-    videoNotes: string | null;
-    lotScaleWeightKg: number | null;
-    pieceCountVerified: number | null;
-    approvedAt: string | null;
-    approvedIp: string | null;
-    approvedUserAgent: string | null;
-    createdAt: string;
-  } | null;
+  approval: VideoApprovalRecord | null;
+  approvalHistoryCount?: number;
 }
 
 export interface BulkInquiryRecord {
@@ -143,9 +176,46 @@ export interface IntegrationStatus {
   r2Bound: boolean;
   r2PresignConfigured: boolean;
   resendConfigured: boolean;
-  paymentProvider: "mock" | "oceanpayment";
+  paymentProvider: "mock" | "oceanpayment" | "unconfigured";
   oceanpaymentConfigured: boolean;
+  webhookEnabled: boolean;
   cfAccessConfigured: boolean;
+}
+
+interface RawD1Meta {
+  changes?: number;
+}
+
+interface RawD1Result<T = Record<string, unknown>> {
+  results?: T[];
+  success?: boolean;
+  meta?: RawD1Meta;
+}
+
+interface RawD1PreparedStatement {
+  bind(...values: unknown[]): RawD1PreparedStatement;
+  all<T = Record<string, unknown>>(): Promise<RawD1Result<T>>;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<RawD1Result>;
+}
+
+interface RawD1Database {
+  prepare(query: string): RawD1PreparedStatement;
+  batch<T = Record<string, unknown>>(
+    statements: RawD1PreparedStatement[]
+  ): Promise<RawD1Result<T>[]>;
+}
+
+function asRawD1(db: AnyD1Database): RawD1Database {
+  return db as unknown as RawD1Database;
+}
+
+function uniqueIsoTimestamp(): string {
+  const iso = new Date().toISOString();
+  const bytes = new Uint8Array(2);
+  crypto.getRandomValues(bytes);
+  const micro = String(((bytes[0] << 8) | bytes[1]) % 1000).padStart(3, "0");
+  return iso.replace("Z", `${micro}Z`);
 }
 
 function readStringVar(
@@ -173,8 +243,19 @@ export async function getCfEnv(): Promise<RuntimeEnv> {
   }
 
   const providerRaw = readStringVar(cfEnv, "PAYMENT_PROVIDER");
-  const paymentProvider: "mock" | "oceanpayment" =
-    providerRaw === "oceanpayment" ? "oceanpayment" : "mock";
+  const paymentProvider: "mock" | "oceanpayment" | undefined =
+    providerRaw === "oceanpayment"
+      ? "oceanpayment"
+      : providerRaw === "mock"
+        ? "mock"
+        : undefined;
+
+  const ttlRaw = readStringVar(cfEnv, "CHECKOUT_RESERVATION_TTL_MINUTES");
+  const ttlParsed = ttlRaw ? Number.parseInt(ttlRaw, 10) : 60;
+  const reservationTtlMinutes =
+    Number.isFinite(ttlParsed) && ttlParsed >= 5 && ttlParsed <= 1440
+      ? ttlParsed
+      : 60;
 
   return {
     DB: cfEnv?.DB,
@@ -203,7 +284,56 @@ export async function getCfEnv(): Promise<RuntimeEnv> {
       "https://secure.oceanpayment.com/gateway/service/pay",
     CF_ACCESS_TEAM_DOMAIN: readStringVar(cfEnv, "CF_ACCESS_TEAM_DOMAIN"),
     CF_ACCESS_AUD: readStringVar(cfEnv, "CF_ACCESS_AUD"),
+    ALLOW_LOCAL_DEV_BYPASS: readStringVar(cfEnv, "ALLOW_LOCAL_DEV_BYPASS"),
+    ALLOW_MOCK_PAYMENTS: readStringVar(cfEnv, "ALLOW_MOCK_PAYMENTS"),
+    MOCK_WEBHOOK_SECRET: readStringVar(cfEnv, "MOCK_WEBHOOK_SECRET"),
+    CHECKOUT_RESERVATION_TTL_MINUTES: reservationTtlMinutes,
   };
+}
+
+export function isLocalMemoryFallbackAllowed(env: RuntimeEnv): boolean {
+  if (env.DB) return false;
+  return (
+    process.env.NODE_ENV === "development" ||
+    env.ALLOW_LOCAL_DEV_BYPASS === "true"
+  );
+}
+
+type StorageContext =
+  | {
+      kind: "d1";
+      db: DrizzleD1Database<typeof schema>;
+      d1: RawD1Database;
+      env: RuntimeEnv;
+    }
+  | {
+      kind: "fallback";
+      env: RuntimeEnv;
+    };
+
+async function requireStorage(): Promise<StorageContext> {
+  const env = await getCfEnv();
+  if (env.DB) {
+    return {
+      kind: "d1",
+      db: drizzle(env.DB, { schema }),
+      d1: asRawD1(env.DB),
+      env,
+    };
+  }
+
+  if (isLocalMemoryFallbackAllowed(env)) {
+    return {
+      kind: "fallback",
+      env,
+    };
+  }
+
+  throw new DomainError(
+    503,
+    "DB_UNAVAILABLE",
+    "Cloudflare D1 database binding (DB) is required in this environment."
+  );
 }
 
 export async function getDb(): Promise<{
@@ -211,19 +341,11 @@ export async function getDb(): Promise<{
   mode: StorageMode;
   env: RuntimeEnv;
 }> {
-  const env = await getCfEnv();
-  if (env.DB) {
-    return {
-      db: drizzle(env.DB, { schema }),
-      mode: "d1",
-      env,
-    };
+  const ctx = await requireStorage();
+  if (ctx.kind === "d1") {
+    return { db: ctx.db, mode: "d1", env: ctx.env };
   }
-  return {
-    db: null,
-    mode: "fallback",
-    env,
-  };
+  return { db: null, mode: "fallback", env: ctx.env };
 }
 
 export async function getIntegrationStatus(): Promise<IntegrationStatus> {
@@ -239,6 +361,31 @@ export async function getIntegrationStatus(): Promise<IntegrationStatus> {
     }
   }
 
+  const oceanpaymentConfigured = Boolean(
+    env.OCEANPAYMENT_ACCOUNT &&
+      env.OCEANPAYMENT_TERMINAL &&
+      env.OCEANPAYMENT_SECURE_CODE
+  );
+
+  let effectiveProvider: "mock" | "oceanpayment" | "unconfigured" =
+    "unconfigured";
+  if (env.PAYMENT_PROVIDER === "oceanpayment") {
+    effectiveProvider = oceanpaymentConfigured
+      ? "oceanpayment"
+      : "unconfigured";
+  } else if (
+    env.ALLOW_MOCK_PAYMENTS === "true" ||
+    process.env.NODE_ENV === "development"
+  ) {
+    effectiveProvider = "mock";
+  }
+
+  const webhookEnabled =
+    (env.PAYMENT_PROVIDER === "oceanpayment" && oceanpaymentConfigured) ||
+    (env.PAYMENT_PROVIDER !== "oceanpayment" &&
+      env.ALLOW_MOCK_PAYMENTS === "true" &&
+      Boolean(env.MOCK_WEBHOOK_SECRET));
+
   return {
     storageMode: d1Healthy ? "d1" : "fallback",
     d1Bound: Boolean(env.DB),
@@ -249,24 +396,26 @@ export async function getIntegrationStatus(): Promise<IntegrationStatus> {
         env.R2_SECRET_ACCESS_KEY
     ),
     resendConfigured: Boolean(env.RESEND_API_KEY),
-    paymentProvider: env.PAYMENT_PROVIDER,
-    oceanpaymentConfigured: Boolean(
-      env.OCEANPAYMENT_ACCOUNT &&
-        env.OCEANPAYMENT_TERMINAL &&
-        env.OCEANPAYMENT_SECURE_CODE
-    ),
-    cfAccessConfigured: Boolean(env.CF_ACCESS_TEAM_DOMAIN),
+    paymentProvider: effectiveProvider,
+    oceanpaymentConfigured,
+    webhookEnabled,
+    cfAccessConfigured: Boolean(env.CF_ACCESS_TEAM_DOMAIN && env.CF_ACCESS_AUD),
   };
+}
+
+interface FallbackOrderEntry {
+  order: Omit<OrderWithApproval, "approval" | "approvalHistoryCount">;
+  approvals: VideoApprovalRecord[];
 }
 
 interface FallbackStore {
   products: Map<string, BaleProduct & { active: boolean; updatedAt: string }>;
-  orders: Map<string, OrderWithApproval>;
+  orders: Map<string, FallbackOrderEntry>;
   approvalTokenToOrderId: Map<string, string>;
   inquiries: Map<string, BulkInquiryRecord>;
 }
 
-const FALLBACK_STORE_SYMBOL = Symbol.for("realism_thrift_fallback_store_v1");
+const FALLBACK_STORE_SYMBOL = Symbol.for("realism_thrift_fallback_store_v2");
 
 function createInitialFallbackStore(): FallbackStore {
   const now = "2026-12-26T00:00:00.000Z";
@@ -286,7 +435,7 @@ function createInitialFallbackStore(): FallbackStore {
     });
   }
 
-  const demoOrder: OrderWithApproval = {
+  const demoOrder: FallbackOrderEntry["order"] = {
     id: "ord-demo-260408",
     orderNumber: "RTG-2026-0408",
     productId: "bale-hd-18a",
@@ -306,27 +455,28 @@ function createInitialFallbackStore(): FallbackStore {
     notes: "Prefer earth tones, moss green, and washed charcoal L/XL bias.",
     paymentProvider: "mock",
     paymentReference: "MOCK-TXN-260408",
-    status: "video_ready",
+    status: "paid_awaiting_video",
     createdAt: "2026-12-24T14:20:00.000Z",
     updatedAt: "2026-12-25T09:15:00.000Z",
-    approval: {
-      id: "appr-demo-260408",
-      token: "demo-lot-260408",
-      r2ObjectKey: null,
-      videoPosterUrl: "/images/inspection-video-still.jpg",
-      videoNotes:
-        "Bench #4 floor scale confirmed 18.2 kg gross. 30 heavyweight pullover hoodies counted: 28 clean Grade A, 2 subtle cuff sun-fade. Flat pit-to-pit verified across 5 random pulls (23.5 in to 26.5 in).",
-      lotScaleWeightKg: 18.2,
-      pieceCountVerified: 30,
-      approvedAt: null,
-      approvedIp: null,
-      approvedUserAgent: null,
-      createdAt: "2026-12-25T09:15:00.000Z",
-    },
   };
 
-  const ordersMap = new Map<string, OrderWithApproval>([
-    [demoOrder.id, demoOrder],
+  const demoApproval: VideoApprovalRecord = {
+    id: "appr-demo-260408",
+    token: "demo-lot-260408",
+    r2ObjectKey: null,
+    videoPosterUrl: "/images/inspection-video-still.jpg",
+    videoNotes:
+      "Bench #4 floor scale confirmed 18.2 kg gross. 30 heavyweight pullover hoodies counted: 28 clean Grade A, 2 subtle cuff sun-fade. Flat pit-to-pit verified across 5 random pulls (23.5 in to 26.5 in).",
+    lotScaleWeightKg: 18.2,
+    pieceCountVerified: 30,
+    approvedAt: null,
+    approvedIp: null,
+    approvedUserAgent: null,
+    createdAt: "2026-12-25T09:15:00.000Z",
+  };
+
+  const ordersMap = new Map<string, FallbackOrderEntry>([
+    [demoOrder.id, { order: demoOrder, approvals: [demoApproval] }],
   ]);
   const tokenMap = new Map<string, string>([
     ["demo-lot-260408", demoOrder.id],
@@ -370,9 +520,19 @@ function getFallbackStore(): FallbackStore {
   return g[FALLBACK_STORE_SYMBOL];
 }
 
-function isValidGrade(
-  grade: string
-): grade is BaleProduct["grade"] {
+function toOrderWithApproval(entry: FallbackOrderEntry): OrderWithApproval {
+  const latest =
+    entry.approvals.length > 0
+      ? entry.approvals[entry.approvals.length - 1]
+      : null;
+  return {
+    ...entry.order,
+    approval: latest ? { ...latest } : null,
+    approvalHistoryCount: entry.approvals.length,
+  };
+}
+
+function isValidGrade(grade: string): grade is BaleProduct["grade"] {
   return (
     grade === "Grade A" ||
     grade === "Cream / Grade A" ||
@@ -435,12 +595,35 @@ function mapProductRowToBaleProduct(row: schema.ProductRow): BaleProduct {
       catalogFallback?.inspectionNotes ??
       "Every garment flat-measured and checked prior to compression.",
     featured: Boolean(row.featured),
+    active: Boolean(row.active),
+  };
+}
+
+function mapRawApprovalRow(row: Record<string, unknown>): VideoApprovalRecord {
+  return {
+    id: String(row.id),
+    token: String(row.token),
+    r2ObjectKey: row.r2_object_key == null ? null : String(row.r2_object_key),
+    videoPosterUrl: String(row.video_poster_url),
+    videoNotes: row.video_notes == null ? null : String(row.video_notes),
+    lotScaleWeightKg:
+      row.lot_scale_weight_kg == null ? null : Number(row.lot_scale_weight_kg),
+    pieceCountVerified:
+      row.piece_count_verified == null
+        ? null
+        : Number(row.piece_count_verified),
+    approvedAt: row.approved_at == null ? null : String(row.approved_at),
+    approvedIp: row.approved_ip == null ? null : String(row.approved_ip),
+    approvedUserAgent:
+      row.approved_user_agent == null ? null : String(row.approved_user_agent),
+    createdAt: String(row.created_at),
   };
 }
 
 function mapOrderRowsToComposite(
   orderRow: schema.OrderRow,
-  approvalRow: schema.VideoApprovalRow | null
+  approvalRow: VideoApprovalRecord | null,
+  approvalHistoryCount?: number
 ): OrderWithApproval {
   return {
     id: orderRow.id,
@@ -470,28 +653,19 @@ function mapOrderRowsToComposite(
     status: orderRow.status as OrderStatus,
     createdAt: orderRow.createdAt,
     updatedAt: orderRow.updatedAt,
-    approval: approvalRow
-      ? {
-          id: approvalRow.id,
-          token: approvalRow.token,
-          r2ObjectKey: approvalRow.r2ObjectKey,
-          videoPosterUrl: approvalRow.videoPosterUrl,
-          videoNotes: approvalRow.videoNotes,
-          lotScaleWeightKg: approvalRow.lotScaleWeightKg,
-          pieceCountVerified: approvalRow.pieceCountVerified,
-          approvedAt: approvalRow.approvedAt,
-          approvedIp: approvalRow.approvedIp,
-          approvedUserAgent: approvalRow.approvedUserAgent,
-          createdAt: approvalRow.createdAt,
-        }
-      : null,
+    approval: approvalRow,
+    approvalHistoryCount,
   };
 }
 
-function buildApprovalPayload(order: OrderWithApproval): ApprovalPortalPayload | null {
-  if (!order.approval) return null;
+function buildApprovalPayload(
+  order: OrderWithApproval,
+  specificApproval?: VideoApprovalRecord
+): ApprovalPortalPayload | null {
+  const approval = specificApproval ?? order.approval;
+  if (!approval) return null;
   return {
-    token: order.approval.token,
+    token: approval.token,
     orderNumber: order.orderNumber,
     orderStatus: order.status,
     productTitle: order.productTitle,
@@ -503,17 +677,40 @@ function buildApprovalPayload(order: OrderWithApproval): ApprovalPortalPayload |
     totalUsd: order.totalUsd,
     buyerName: order.buyerName,
     buyerWhatsapp: order.buyerWhatsapp,
-    videoUrl: order.approval.r2ObjectKey
-      ? `/api/media/inspection/${encodeURIComponent(order.approval.token)}`
+    videoUrl: approval.r2ObjectKey
+      ? `/api/media/inspection/${encodeURIComponent(approval.token)}`
       : null,
-    videoPosterUrl: order.approval.videoPosterUrl,
-    videoNotes: order.approval.videoNotes,
-    lotScaleWeightKg: order.approval.lotScaleWeightKg,
-    pieceCountVerified: order.approval.pieceCountVerified,
-    approvedAt: order.approval.approvedAt,
-    approvedIp: order.approval.approvedIp,
-    approvedUserAgent: order.approval.approvedUserAgent,
-    createdAt: order.approval.createdAt,
+    videoPosterUrl: approval.videoPosterUrl,
+    videoNotes: approval.videoNotes,
+    lotScaleWeightKg: approval.lotScaleWeightKg,
+    pieceCountVerified: approval.pieceCountVerified,
+    approvedAt: approval.approvedAt,
+    approvedIp: approval.approvedIp,
+    approvedUserAgent: approval.approvedUserAgent,
+    createdAt: approval.createdAt,
+  };
+}
+
+async function getLatestApprovalForOrderD1(
+  d1: RawD1Database,
+  orderId: string
+): Promise<{ latest: VideoApprovalRecord | null; count: number }> {
+  const res = await d1
+    .prepare(
+      `SELECT id, order_id, token, r2_object_key, video_poster_url, video_notes,
+              lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip,
+              approved_user_agent, created_at
+       FROM video_approvals
+       WHERE order_id = ?
+       ORDER BY created_at DESC, rowid DESC`
+    )
+    .bind(orderId)
+    .all();
+
+  const rows = res.results ?? [];
+  return {
+    latest: rows.length > 0 ? mapRawApprovalRow(rows[0]) : null,
+    count: rows.length,
   };
 }
 
@@ -522,35 +719,31 @@ export async function listProducts(options?: {
   tier?: string;
   includeInactive?: boolean;
 }): Promise<{ items: BaleProduct[]; storageMode: StorageMode }> {
-  const { db, mode } = await getDb();
+  const ctx = await requireStorage();
 
-  if (db && mode === "d1") {
-    try {
-      const rows = await db.select().from(schema.products);
-      if (rows.length > 0) {
-        let mapped = rows
-          .filter((r) => options?.includeInactive || r.active)
-          .map(mapProductRowToBaleProduct);
+  if (ctx.kind === "d1") {
+    const rows = options?.includeInactive
+      ? await ctx.db.select().from(schema.products)
+      : await ctx.db
+          .select()
+          .from(schema.products)
+          .where(eq(schema.products.active, true));
 
-        if (options?.category && options.category !== "all") {
-          mapped = mapped.filter((p) => p.category === options.category);
-        }
-        if (options?.tier && options.tier !== "all") {
-          mapped = mapped.filter((p) => p.tier === options.tier);
-        }
-        return { items: mapped, storageMode: "d1" };
-      }
-    } catch {
-      // Fall back cleanly if D1 schema is not yet migrated in local preview
+    let mapped = rows.map(mapProductRowToBaleProduct);
+    if (options?.category && options.category !== "all") {
+      mapped = mapped.filter((p) => p.category === options.category);
     }
+    if (options?.tier && options.tier !== "all") {
+      mapped = mapped.filter((p) => p.tier === options.tier);
+    }
+    return { items: mapped, storageMode: "d1" };
   }
 
   const store = getFallbackStore();
   let items = Array.from(store.products.values())
     .filter((p) => options?.includeInactive || p.active)
     .map((entry) => {
-      const { active: _active, updatedAt: _updatedAt, ...bale } = entry;
-      void _active;
+      const { updatedAt: _updatedAt, ...bale } = entry;
       void _updatedAt;
       return bale;
     });
@@ -566,44 +759,37 @@ export async function listProducts(options?: {
 }
 
 export async function getProductBySlug(
-  slug: string
+  slug: string,
+  options?: { includeInactive?: boolean }
 ): Promise<{ item: BaleProduct | null; storageMode: StorageMode }> {
-  const { db, mode } = await getDb();
+  const ctx = await requireStorage();
 
-  if (db && mode === "d1") {
-    try {
-      const rows = await db
-        .select()
-        .from(schema.products)
-        .where(eq(schema.products.slug, slug))
-        .limit(1);
+  if (ctx.kind === "d1") {
+    const whereClause = options?.includeInactive
+      ? eq(schema.products.slug, slug)
+      : and(eq(schema.products.slug, slug), eq(schema.products.active, true));
 
-      if (rows.length > 0) {
-        return {
-          item: mapProductRowToBaleProduct(rows[0]),
-          storageMode: "d1",
-        };
-      }
-      // If D1 has products seeded, trust not found; otherwise allow fallback seed
-      const anyRow = await db
-        .select({ id: schema.products.id })
-        .from(schema.products)
-        .limit(1);
-      if (anyRow.length > 0) {
-        return { item: null, storageMode: "d1" };
-      }
-    } catch {
-      // Fall back to runtime store
+    const rows = await ctx.db
+      .select()
+      .from(schema.products)
+      .where(whereClause)
+      .limit(1);
+
+    if (rows.length === 0) {
+      return { item: null, storageMode: "d1" };
     }
+    return {
+      item: mapProductRowToBaleProduct(rows[0]),
+      storageMode: "d1",
+    };
   }
 
   const store = getFallbackStore();
   const found = store.products.get(slug);
-  if (!found) {
+  if (!found || (!options?.includeInactive && !found.active)) {
     return { item: null, storageMode: "fallback" };
   }
-  const { active: _active, updatedAt: _updatedAt, ...bale } = found;
-  void _active;
+  const { updatedAt: _updatedAt, ...bale } = found;
   void _updatedAt;
   return { item: bale, storageMode: "fallback" };
 }
@@ -634,19 +820,33 @@ export interface UpsertProductInput {
 export async function upsertProduct(
   input: UpsertProductInput
 ): Promise<{ item: BaleProduct; storageMode: StorageMode }> {
-  const now = new Date().toISOString();
-  const { item: existing } = await getProductBySlug(input.slug);
+  const now = uniqueIsoTimestamp();
+  const ctx = await requireStorage();
+  const { item: existing } = await getProductBySlug(input.slug, {
+    includeInactive: true,
+  });
   const catalogTemplate =
     existing ??
     INITIAL_BALE_CATALOG.find((p) => p.slug === input.slug) ??
     INITIAL_BALE_CATALOG[0];
 
+  const activeFlag =
+    input.active !== undefined
+      ? input.active
+      : existing?.active !== undefined
+        ? existing.active
+        : true;
+
   const merged: BaleProduct = {
     id: input.id ?? existing?.id ?? `bale-${crypto.randomUUID().slice(0, 8)}`,
     slug: input.slug,
-    skuCode: input.skuCode ?? existing?.skuCode ?? `RTG-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+    skuCode:
+      input.skuCode ??
+      existing?.skuCode ??
+      `RTG-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
     title: input.title ?? existing?.title ?? "Custom Vintage Bale",
-    subtitle: input.subtitle ?? existing?.subtitle ?? "Curated Guangzhou sorting floor lot",
+    subtitle:
+      input.subtitle ?? existing?.subtitle ?? "Curated Guangzhou sorting floor lot",
     category: input.category ?? existing?.category ?? "hoodies",
     tier: input.tier ?? existing?.tier ?? "trial",
     weightKg: input.weightKg ?? existing?.weightKg ?? 18,
@@ -659,19 +859,24 @@ export async function upsertProduct(
     stockCount: input.stockCount ?? existing?.stockCount ?? 0,
     eraRange: input.eraRange ?? existing?.eraRange ?? "1992–2005",
     fabricSpec: input.fabricSpec ?? existing?.fabricSpec ?? "Heavyweight cotton",
-    heroImage: input.heroImage ?? existing?.heroImage ?? catalogTemplate.heroImage,
+    heroImage:
+      input.heroImage ?? existing?.heroImage ?? catalogTemplate.heroImage,
     galleryImages: existing?.galleryImages ?? catalogTemplate.galleryImages,
     unboxingClipId: existing?.unboxingClipId ?? catalogTemplate.unboxingClipId,
-    unboxingDuration: existing?.unboxingDuration ?? catalogTemplate.unboxingDuration,
-    unboxingSummary: existing?.unboxingSummary ?? catalogTemplate.unboxingSummary,
-    sizeDistribution: existing?.sizeDistribution ?? catalogTemplate.sizeDistribution,
+    unboxingDuration:
+      existing?.unboxingDuration ?? catalogTemplate.unboxingDuration,
+    unboxingSummary:
+      existing?.unboxingSummary ?? catalogTemplate.unboxingSummary,
+    sizeDistribution:
+      existing?.sizeDistribution ?? catalogTemplate.sizeDistribution,
     gradeBreakdown: existing?.gradeBreakdown ?? catalogTemplate.gradeBreakdown,
     highlights: existing?.highlights ?? catalogTemplate.highlights,
-    inspectionNotes: existing?.inspectionNotes ?? catalogTemplate.inspectionNotes,
+    inspectionNotes:
+      existing?.inspectionNotes ?? catalogTemplate.inspectionNotes,
     featured: input.featured ?? existing?.featured ?? false,
+    active: activeFlag,
   };
 
-  const activeFlag = input.active ?? true;
   const metadataJson = JSON.stringify({
     galleryImages: merged.galleryImages,
     unboxingClipId: merged.unboxingClipId,
@@ -683,45 +888,17 @@ export async function upsertProduct(
     inspectionNotes: merged.inspectionNotes,
   } satisfies ProductMetadata);
 
-  const { db, mode } = await getDb();
-  if (db && mode === "d1") {
-    try {
-      const existingRows = await db
-        .select({ id: schema.products.id })
-        .from(schema.products)
-        .where(eq(schema.products.slug, merged.slug))
-        .limit(1);
+  if (ctx.kind === "d1") {
+    const existingRows = await ctx.db
+      .select({ id: schema.products.id })
+      .from(schema.products)
+      .where(eq(schema.products.slug, merged.slug))
+      .limit(1);
 
-      if (existingRows.length > 0) {
-        await db
-          .update(schema.products)
-          .set({
-            skuCode: merged.skuCode,
-            title: merged.title,
-            subtitle: merged.subtitle,
-            category: merged.category,
-            tier: merged.tier,
-            weightKg: merged.weightKg,
-            pieceCountMin: merged.pieceCountMin,
-            pieceCountMax: merged.pieceCountMax,
-            grade: merged.grade,
-            exFactoryUsd: merged.exFactoryUsd,
-            airDdpUsd: merged.airDdpUsd,
-            seaDdpUsd: merged.seaDdpUsd,
-            stockCount: merged.stockCount,
-            eraRange: merged.eraRange,
-            fabricSpec: merged.fabricSpec,
-            heroImage: merged.heroImage,
-            metadataJson,
-            featured: merged.featured,
-            active: activeFlag,
-            updatedAt: now,
-          })
-          .where(eq(schema.products.slug, merged.slug));
-      } else {
-        await db.insert(schema.products).values({
-          id: merged.id,
-          slug: merged.slug,
+    if (existingRows.length > 0) {
+      await ctx.db
+        .update(schema.products)
+        .set({
           skuCode: merged.skuCode,
           title: merged.title,
           subtitle: merged.subtitle,
@@ -742,12 +919,35 @@ export async function upsertProduct(
           featured: merged.featured,
           active: activeFlag,
           updatedAt: now,
-        });
-      }
-      return { item: merged, storageMode: "d1" };
-    } catch {
-      // Fall back to runtime store
+        })
+        .where(eq(schema.products.slug, merged.slug));
+    } else {
+      await ctx.db.insert(schema.products).values({
+        id: merged.id,
+        slug: merged.slug,
+        skuCode: merged.skuCode,
+        title: merged.title,
+        subtitle: merged.subtitle,
+        category: merged.category,
+        tier: merged.tier,
+        weightKg: merged.weightKg,
+        pieceCountMin: merged.pieceCountMin,
+        pieceCountMax: merged.pieceCountMax,
+        grade: merged.grade,
+        exFactoryUsd: merged.exFactoryUsd,
+        airDdpUsd: merged.airDdpUsd,
+        seaDdpUsd: merged.seaDdpUsd,
+        stockCount: merged.stockCount,
+        eraRange: merged.eraRange,
+        fabricSpec: merged.fabricSpec,
+        heroImage: merged.heroImage,
+        metadataJson,
+        featured: merged.featured,
+        active: activeFlag,
+        updatedAt: now,
+      });
     }
+    return { item: merged, storageMode: "d1" };
   }
 
   const store = getFallbackStore();
@@ -759,7 +959,120 @@ export async function upsertProduct(
   return { item: merged, storageMode: "fallback" };
 }
 
+export function generateOrderNumber(): string {
+  const now = new Date();
+  const yr = String(now.getUTCFullYear()).slice(-2);
+  const mo = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const bytes = new Uint8Array(3);
+  crypto.getRandomValues(bytes);
+  const code = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase()
+    .slice(0, 4);
+  return `RTG-${yr}${mo}-${code}`;
+}
+
+export function generateApprovalToken(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `lot-${hex}`;
+}
+
+/**
+ * Releases stock reserved by expired unpaid (`pending_payment`) orders older than TTL.
+ */
+export async function releaseExpiredPendingOrders(options?: {
+  productId?: string;
+  ttlMinutes?: number;
+}): Promise<{ releasedCount: number; storageMode: StorageMode }> {
+  const ctx = await requireStorage();
+  const ttlMinutes =
+    options?.ttlMinutes ?? ctx.env.CHECKOUT_RESERVATION_TTL_MINUTES;
+  const cutoffIso = new Date(Date.now() - ttlMinutes * 60_000).toISOString();
+
+  if (ctx.kind === "d1") {
+    const query = options?.productId
+      ? ctx.d1
+          .prepare(
+            `SELECT id, product_id, quantity
+             FROM orders
+             WHERE status = 'pending_payment' AND product_id = ? AND created_at < ?`
+          )
+          .bind(options.productId, cutoffIso)
+      : ctx.d1
+          .prepare(
+            `SELECT id, product_id, quantity
+             FROM orders
+             WHERE status = 'pending_payment' AND created_at < ?`
+          )
+          .bind(cutoffIso);
+
+    const expired = await query.all<{
+      id: string;
+      product_id: string;
+      quantity: number;
+    }>();
+    const rows = expired.results ?? [];
+    let releasedCount = 0;
+
+    for (const row of rows) {
+      const cancelTs = uniqueIsoTimestamp();
+      const batchRes = await ctx.d1.batch([
+        ctx.d1
+          .prepare(
+            `UPDATE orders
+             SET status = 'cancelled', updated_at = ?
+             WHERE id = ? AND status = 'pending_payment'`
+          )
+          .bind(cancelTs, row.id),
+        ctx.d1
+          .prepare(
+            `UPDATE products
+             SET stock_count = stock_count + ?, updated_at = ?
+             WHERE id = ?
+               AND EXISTS (
+                 SELECT 1 FROM orders
+                 WHERE id = ? AND status = 'cancelled' AND updated_at = ?
+               )`
+          )
+          .bind(row.quantity, cancelTs, row.product_id, row.id, cancelTs),
+      ]);
+
+      if ((batchRes[0]?.meta?.changes ?? 0) === 1) {
+        releasedCount += 1;
+      }
+    }
+
+    return { releasedCount, storageMode: "d1" };
+  }
+
+  const store = getFallbackStore();
+  let releasedCount = 0;
+  for (const entry of store.orders.values()) {
+    if (
+      entry.order.status === "pending_payment" &&
+      entry.order.createdAt < cutoffIso &&
+      (!options?.productId || entry.order.productId === options.productId)
+    ) {
+      entry.order.status = "cancelled";
+      entry.order.updatedAt = uniqueIsoTimestamp();
+      const prod = store.products.get(entry.order.productSlug);
+      if (prod) {
+        prod.stockCount += entry.order.quantity;
+        prod.updatedAt = entry.order.updatedAt;
+      }
+      releasedCount += 1;
+    }
+  }
+
+  return { releasedCount, storageMode: "fallback" };
+}
+
 export interface CreateOrderInput {
+  orderId?: string;
+  orderNumber?: string;
+  approvalToken?: string;
   product: BaleProduct;
   quantity: number;
   weightKg: number;
@@ -777,35 +1090,21 @@ export interface CreateOrderInput {
   status?: OrderStatus;
 }
 
-function generateOrderNumber(): string {
-  const now = new Date();
-  const yr = String(now.getUTCFullYear()).slice(-2);
-  const mo = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const bytes = new Uint8Array(3);
-  crypto.getRandomValues(bytes);
-  const code = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"))
-    .join("")
-    .toUpperCase()
-    .slice(0, 4);
-  return `RTG-${yr}${mo}-${code}`;
-}
-
-function generateApprovalToken(): string {
-  const bytes = new Uint8Array(18);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `lot-${hex}`;
-}
-
 export async function createOrderWithApproval(
   input: CreateOrderInput
 ): Promise<{ order: OrderWithApproval; storageMode: StorageMode }> {
-  const now = new Date().toISOString();
-  const orderId = `ord-${crypto.randomUUID()}`;
+  const ctx = await requireStorage();
+  const now = uniqueIsoTimestamp();
+  const orderId = input.orderId ?? `ord-${crypto.randomUUID()}`;
   const approvalId = `appr-${crypto.randomUUID()}`;
-  const orderNumber = generateOrderNumber();
-  const token = generateApprovalToken();
+  const orderNumber = input.orderNumber ?? generateOrderNumber();
+  const token = input.approvalToken ?? generateApprovalToken();
   const status: OrderStatus = input.status ?? "pending_payment";
+  const videoPosterUrl =
+    input.product.heroImage || "/images/inspection-video-still.jpg";
+  const companyName = input.companyName?.trim() || null;
+  const notes = input.notes?.trim() || null;
+  const paymentReference = input.paymentReference ?? null;
 
   const composite: OrderWithApproval = {
     id: orderId,
@@ -822,11 +1121,11 @@ export async function createOrderWithApproval(
     buyerName: input.buyerName,
     buyerEmail: input.buyerEmail,
     buyerWhatsapp: input.buyerWhatsapp,
-    companyName: input.companyName?.trim() || null,
+    companyName,
     shippingAddress: input.shippingAddress,
-    notes: input.notes?.trim() || null,
+    notes,
     paymentProvider: input.paymentProvider,
-    paymentReference: input.paymentReference ?? null,
+    paymentReference,
     status,
     createdAt: now,
     updatedAt: now,
@@ -834,7 +1133,7 @@ export async function createOrderWithApproval(
       id: approvalId,
       token,
       r2ObjectKey: null,
-      videoPosterUrl: input.product.heroImage || "/images/inspection-video-still.jpg",
+      videoPosterUrl,
       videoNotes: null,
       lotScaleWeightKg: null,
       pieceCountVerified: null,
@@ -843,59 +1142,149 @@ export async function createOrderWithApproval(
       approvedUserAgent: null,
       createdAt: now,
     },
+    approvalHistoryCount: 1,
   };
 
-  const { db, mode } = await getDb();
-  if (db && mode === "d1") {
-    try {
-      await db.insert(schema.orders).values({
-        id: composite.id,
-        orderNumber: composite.orderNumber,
-        productId: composite.productId,
-        productSlug: composite.productSlug,
-        productTitle: composite.productTitle,
-        skuCode: composite.skuCode,
-        quantity: composite.quantity,
-        weightKg: composite.weightKg,
-        shippingMethod: composite.shippingMethod,
-        destinationRegion: composite.destinationRegion,
-        totalUsd: composite.totalUsd,
-        buyerName: composite.buyerName,
-        buyerEmail: composite.buyerEmail,
-        buyerWhatsapp: composite.buyerWhatsapp,
-        companyName: composite.companyName,
-        shippingAddress: composite.shippingAddress,
-        notes: composite.notes,
-        paymentProvider: composite.paymentProvider,
-        paymentReference: composite.paymentReference,
-        status: composite.status,
-        createdAt: composite.createdAt,
-        updatedAt: composite.updatedAt,
-      });
+  if (ctx.kind === "d1") {
+    const results = await ctx.d1.batch([
+      ctx.d1
+        .prepare(
+          `INSERT INTO orders (
+             id, order_number, product_id, product_slug, product_title, sku_code,
+             quantity, weight_kg, shipping_method, destination_region, total_usd,
+             buyer_name, buyer_email, buyer_whatsapp, company_name, shipping_address,
+             notes, payment_provider, payment_reference, status, created_at, updated_at
+           )
+           SELECT ?, ?, p.id, p.slug, p.title, p.sku_code,
+                  ?, ?, ?, ?, ?,
+                  ?, ?, ?, ?, ?,
+                  ?, ?, ?, ?, ?, ?
+           FROM products p
+           WHERE p.id = ? AND p.active = 1 AND p.stock_count >= ?`
+        )
+        .bind(
+          composite.id,
+          composite.orderNumber,
+          composite.quantity,
+          composite.weightKg,
+          composite.shippingMethod,
+          composite.destinationRegion,
+          composite.totalUsd,
+          composite.buyerName,
+          composite.buyerEmail,
+          composite.buyerWhatsapp,
+          composite.companyName,
+          composite.shippingAddress,
+          composite.notes,
+          composite.paymentProvider,
+          composite.paymentReference,
+          composite.status,
+          composite.createdAt,
+          composite.updatedAt,
+          composite.productId,
+          composite.quantity
+        ),
+      ctx.d1
+        .prepare(
+          `INSERT INTO video_approvals (
+             id, order_id, token, r2_object_key, video_poster_url, video_notes,
+             lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip,
+             approved_user_agent, created_at
+           )
+           SELECT ?, o.id, ?, NULL, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?
+           FROM orders o
+           WHERE o.id = ?`
+        )
+        .bind(approvalId, token, videoPosterUrl, now, composite.id),
+      ctx.d1
+        .prepare(
+          `UPDATE products
+           SET stock_count = stock_count - ?, updated_at = ?
+           WHERE id = ? AND active = 1 AND stock_count >= ?
+             AND EXISTS (SELECT 1 FROM orders WHERE id = ?)`
+        )
+        .bind(
+          composite.quantity,
+          now,
+          composite.productId,
+          composite.quantity,
+          composite.id
+        ),
+    ]);
 
-      await db.insert(schema.videoApprovals).values({
-        id: approvalId,
-        orderId: composite.id,
-        token,
-        r2ObjectKey: null,
-        videoPosterUrl: composite.approval!.videoPosterUrl,
-        videoNotes: null,
-        lotScaleWeightKg: null,
-        pieceCountVerified: null,
-        approvedAt: null,
-        approvedIp: null,
-        approvedUserAgent: null,
-        createdAt: now,
-      });
+    const orderInserted = (results[0]?.meta?.changes ?? 0) === 1;
+    const approvalInserted = (results[1]?.meta?.changes ?? 0) === 1;
+    const stockReserved = (results[2]?.meta?.changes ?? 0) === 1;
 
-      return { order: composite, storageMode: "d1" };
-    } catch {
-      // Fall back to runtime store
+    if (!orderInserted) {
+      const latestProduct = await ctx.db
+        .select({
+          active: schema.products.active,
+          stockCount: schema.products.stockCount,
+        })
+        .from(schema.products)
+        .where(eq(schema.products.id, composite.productId))
+        .limit(1);
+
+      const current = latestProduct[0];
+      if (!current || !current.active) {
+        throw new DomainError(
+          409,
+          "PRODUCT_INACTIVE",
+          "This bale SKU is no longer available for purchase."
+        );
+      }
+      throw new DomainError(
+        409,
+        "INSUFFICIENT_STOCK",
+        current.stockCount === 0
+          ? "This bale SKU is currently out of stock."
+          : `Only ${current.stockCount} bale(s) remain in stock for this SKU.`,
+        { availableStock: current.stockCount }
+      );
     }
+
+    if (!approvalInserted || !stockReserved) {
+      throw new DomainError(
+        500,
+        "ORDER_COMMIT_INCONSISTENT",
+        "Failed to finalize atomic order creation and stock reservation."
+      );
+    }
+
+    return { order: composite, storageMode: "d1" };
   }
 
+  // Explicit local fallback store: check active + stock and decrement atomically
   const store = getFallbackStore();
-  store.orders.set(composite.id, composite);
+  const productEntry = store.products.get(input.product.slug);
+  if (!productEntry || !productEntry.active) {
+    throw new DomainError(
+      409,
+      "PRODUCT_INACTIVE",
+      "This bale SKU is no longer available for purchase."
+    );
+  }
+  if (productEntry.stockCount < input.quantity) {
+    throw new DomainError(
+      409,
+      "INSUFFICIENT_STOCK",
+      productEntry.stockCount === 0
+        ? "This bale SKU is currently out of stock."
+        : `Only ${productEntry.stockCount} bale(s) remain in stock for this SKU.`,
+      { availableStock: productEntry.stockCount }
+    );
+  }
+
+  productEntry.stockCount -= input.quantity;
+  productEntry.updatedAt = now;
+
+  const { approval, approvalHistoryCount: _count, ...orderOnly } = composite;
+  void _count;
+  store.orders.set(composite.id, {
+    order: orderOnly,
+    approvals: approval ? [approval] : [],
+  });
   store.approvalTokenToOrderId.set(token, composite.id);
   return { order: composite, storageMode: "fallback" };
 }
@@ -904,34 +1293,47 @@ export async function listOrdersWithApprovals(): Promise<{
   items: OrderWithApproval[];
   storageMode: StorageMode;
 }> {
-  const { db, mode } = await getDb();
-  if (db && mode === "d1") {
-    try {
-      const orderRows = await db
-        .select()
-        .from(schema.orders)
-        .orderBy(desc(schema.orders.createdAt));
-      const approvalRows = await db.select().from(schema.videoApprovals);
-      const approvalByOrder = new Map<string, schema.VideoApprovalRow>();
-      for (const a of approvalRows) {
-        approvalByOrder.set(a.orderId, a);
-      }
+  const ctx = await requireStorage();
+  if (ctx.kind === "d1") {
+    const orderRows = await ctx.db
+      .select()
+      .from(schema.orders)
+      .orderBy(desc(schema.orders.createdAt));
 
-      return {
-        items: orderRows.map((o) =>
-          mapOrderRowsToComposite(o, approvalByOrder.get(o.id) ?? null)
-        ),
-        storageMode: "d1",
-      };
-    } catch {
-      // Fall back to runtime store
+    const approvalRes = await ctx.d1
+      .prepare(
+        `SELECT id, order_id, token, r2_object_key, video_poster_url, video_notes,
+                lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip,
+                approved_user_agent, created_at
+         FROM video_approvals
+         ORDER BY created_at ASC, rowid ASC`
+      )
+      .all();
+
+    const latestByOrder = new Map<string, VideoApprovalRecord>();
+    const countByOrder = new Map<string, number>();
+    for (const row of approvalRes.results ?? []) {
+      const orderId = String(row.order_id);
+      latestByOrder.set(orderId, mapRawApprovalRow(row));
+      countByOrder.set(orderId, (countByOrder.get(orderId) ?? 0) + 1);
     }
+
+    return {
+      items: orderRows.map((o) =>
+        mapOrderRowsToComposite(
+          o,
+          latestByOrder.get(o.id) ?? null,
+          countByOrder.get(o.id) ?? 0
+        )
+      ),
+      storageMode: "d1",
+    };
   }
 
   const store = getFallbackStore();
-  const items = Array.from(store.orders.values()).sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt)
-  );
+  const items = Array.from(store.orders.values())
+    .map(toOrderWithApproval)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { items, storageMode: "fallback" };
 }
 
@@ -939,139 +1341,494 @@ export async function markOrderPaid(identifier: {
   orderId?: string;
   orderNumber?: string;
   paymentReference?: string;
-}): Promise<{ order: OrderWithApproval | null; storageMode: StorageMode }> {
-  const now = new Date().toISOString();
-  const { db, mode } = await getDb();
+  expectedProvider?: "mock" | "oceanpayment";
+  amountUsd?: number;
+  currency?: string;
+}): Promise<{
+  order: OrderWithApproval | null;
+  alreadyPaid: boolean;
+  storageMode: StorageMode;
+}> {
+  const ctx = await requireStorage();
+  const now = uniqueIsoTimestamp();
 
-  if (db && mode === "d1") {
-    try {
-      const whereClause = identifier.orderId
-        ? eq(schema.orders.id, identifier.orderId)
-        : identifier.orderNumber
-          ? eq(schema.orders.orderNumber, identifier.orderNumber)
-          : null;
+  if (ctx.kind === "d1") {
+    const whereClause = identifier.orderId
+      ? eq(schema.orders.id, identifier.orderId)
+      : identifier.orderNumber
+        ? eq(schema.orders.orderNumber, identifier.orderNumber)
+        : null;
 
-      if (!whereClause) {
-        return { order: null, storageMode: "d1" };
-      }
+    if (!whereClause) {
+      return { order: null, alreadyPaid: false, storageMode: "d1" };
+    }
 
-      const found = await db
-        .select()
-        .from(schema.orders)
-        .where(whereClause)
-        .limit(1);
+    const found = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(whereClause)
+      .limit(1);
 
-      if (found.length === 0) {
-        return { order: null, storageMode: "d1" };
-      }
+    if (found.length === 0) {
+      return { order: null, alreadyPaid: false, storageMode: "d1" };
+    }
 
-      const target = found[0];
-      const nextStatus: OrderStatus =
-        target.status === "pending_payment"
-          ? "paid_awaiting_video"
-          : (target.status as OrderStatus);
+    const target = found[0];
+    if (
+      identifier.expectedProvider &&
+      target.paymentProvider !== identifier.expectedProvider
+    ) {
+      throw new DomainError(
+        409,
+        "PAYMENT_PROVIDER_MISMATCH",
+        `Order ${target.orderNumber} belongs to payment provider "${target.paymentProvider}", not "${identifier.expectedProvider}".`
+      );
+    }
 
-      await db
-        .update(schema.orders)
-        .set({
-          status: nextStatus,
-          paymentReference:
-            identifier.paymentReference ??
-            target.paymentReference ??
-            `PAID-${Date.now()}`,
-          updatedAt: now,
-        })
-        .where(eq(schema.orders.id, target.id));
+    if (identifier.currency && identifier.currency.toUpperCase() !== "USD") {
+      throw new DomainError(
+        409,
+        "PAYMENT_CURRENCY_MISMATCH",
+        `Expected USD payment for order ${target.orderNumber}, received ${identifier.currency}.`
+      );
+    }
 
-      const updatedOrders = await db
-        .select()
-        .from(schema.orders)
-        .where(eq(schema.orders.id, target.id))
-        .limit(1);
-      const approvals = await db
-        .select()
-        .from(schema.videoApprovals)
-        .where(eq(schema.videoApprovals.orderId, target.id))
-        .limit(1);
+    if (
+      identifier.amountUsd !== undefined &&
+      Math.abs(identifier.amountUsd - target.totalUsd) > 0.01
+    ) {
+      throw new DomainError(
+        409,
+        "PAYMENT_AMOUNT_MISMATCH",
+        `Payment amount $${identifier.amountUsd.toFixed(2)} does not match order total $${target.totalUsd.toFixed(2)}.`
+      );
+    }
 
+    if (target.status === "cancelled") {
+      throw new DomainError(
+        409,
+        "ORDER_CANCELLED",
+        `Order ${target.orderNumber} is cancelled and cannot be marked paid.`
+      );
+    }
+
+    const { latest, count } = await getLatestApprovalForOrderD1(
+      ctx.d1,
+      target.id
+    );
+
+    if (target.status !== "pending_payment") {
+      // Idempotent duplicate callback: preserve original paymentReference and status
       return {
-        order: updatedOrders[0]
-          ? mapOrderRowsToComposite(updatedOrders[0], approvals[0] ?? null)
-          : null,
+        order: mapOrderRowsToComposite(target, latest, count),
+        alreadyPaid: true,
         storageMode: "d1",
       };
-    } catch {
-      // Fall back
     }
+
+    const nextPaymentReference =
+      identifier.paymentReference?.trim() ||
+      target.paymentReference ||
+      `PAID-${target.orderNumber}`;
+
+    const updateRes = await ctx.d1
+      .prepare(
+        `UPDATE orders
+         SET status = 'paid_awaiting_video',
+             payment_reference = ?,
+             updated_at = ?
+         WHERE id = ?
+           AND status = 'pending_payment'
+           AND payment_provider = ?`
+      )
+      .bind(nextPaymentReference, now, target.id, target.paymentProvider)
+      .run();
+
+    const [updatedOrder] = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, target.id))
+      .limit(1);
+
+    if (!updatedOrder) {
+      return { order: null, alreadyPaid: false, storageMode: "d1" };
+    }
+
+    const transitioned = (updateRes.meta?.changes ?? 0) === 1;
+    if (!transitioned && updatedOrder.status === "cancelled") {
+      throw new DomainError(
+        409,
+        "ORDER_CANCELLED",
+        `Order ${updatedOrder.orderNumber} was cancelled before payment settled.`
+      );
+    }
+
+    return {
+      order: mapOrderRowsToComposite(updatedOrder, latest, count),
+      alreadyPaid: !transitioned,
+      storageMode: "d1",
+    };
   }
 
   const store = getFallbackStore();
-  let target: OrderWithApproval | undefined;
+  let entry: FallbackOrderEntry | undefined;
   if (identifier.orderId) {
-    target = store.orders.get(identifier.orderId);
+    entry = store.orders.get(identifier.orderId);
   } else if (identifier.orderNumber) {
-    target = Array.from(store.orders.values()).find(
-      (o) => o.orderNumber === identifier.orderNumber
+    entry = Array.from(store.orders.values()).find(
+      (e) => e.order.orderNumber === identifier.orderNumber
     );
   }
 
-  if (!target) {
-    return { order: null, storageMode: "fallback" };
+  if (!entry) {
+    return { order: null, alreadyPaid: false, storageMode: "fallback" };
   }
 
-  target.status =
-    target.status === "pending_payment" ? "paid_awaiting_video" : target.status;
-  target.paymentReference =
-    identifier.paymentReference ??
-    target.paymentReference ??
-    `MOCK-PAID-${Date.now()}`;
-  target.updatedAt = now;
-  store.orders.set(target.id, target);
+  if (
+    identifier.expectedProvider &&
+    entry.order.paymentProvider !== identifier.expectedProvider
+  ) {
+    throw new DomainError(
+      409,
+      "PAYMENT_PROVIDER_MISMATCH",
+      `Order ${entry.order.orderNumber} belongs to payment provider "${entry.order.paymentProvider}", not "${identifier.expectedProvider}".`
+    );
+  }
 
-  return { order: target, storageMode: "fallback" };
+  if (identifier.currency && identifier.currency.toUpperCase() !== "USD") {
+    throw new DomainError(
+      409,
+      "PAYMENT_CURRENCY_MISMATCH",
+      `Expected USD payment for order ${entry.order.orderNumber}, received ${identifier.currency}.`
+    );
+  }
+
+  if (
+    identifier.amountUsd !== undefined &&
+    Math.abs(identifier.amountUsd - entry.order.totalUsd) > 0.01
+  ) {
+    throw new DomainError(
+      409,
+      "PAYMENT_AMOUNT_MISMATCH",
+      `Payment amount $${identifier.amountUsd.toFixed(2)} does not match order total $${entry.order.totalUsd.toFixed(2)}.`
+    );
+  }
+
+  if (entry.order.status === "cancelled") {
+    throw new DomainError(
+      409,
+      "ORDER_CANCELLED",
+      `Order ${entry.order.orderNumber} is cancelled and cannot be marked paid.`
+    );
+  }
+
+  if (entry.order.status !== "pending_payment") {
+    return {
+      order: toOrderWithApproval(entry),
+      alreadyPaid: true,
+      storageMode: "fallback",
+    };
+  }
+
+  entry.order.status = "paid_awaiting_video";
+  entry.order.paymentReference =
+    identifier.paymentReference?.trim() ||
+    entry.order.paymentReference ||
+    `MOCK-PAID-${entry.order.orderNumber}`;
+  entry.order.updatedAt = now;
+
+  return {
+    order: toOrderWithApproval(entry),
+    alreadyPaid: false,
+    storageMode: "fallback",
+  };
 }
+
+const CANCELLABLE_STATUSES = new Set<OrderStatus>([
+  "pending_payment",
+  "paid_awaiting_video",
+  "video_ready",
+  "approved_to_ship",
+]);
 
 export async function updateOrderStatus(
   orderId: string,
-  status: OrderStatus
+  nextStatus: OrderStatus
 ): Promise<{ order: OrderWithApproval | null; storageMode: StorageMode }> {
-  const now = new Date().toISOString();
-  const { db, mode } = await getDb();
+  const ctx = await requireStorage();
+  const now = uniqueIsoTimestamp();
 
-  if (db && mode === "d1") {
-    try {
-      await db
-        .update(schema.orders)
-        .set({ status, updatedAt: now })
-        .where(eq(schema.orders.id, orderId));
-
-      const updated = await db
-        .select()
-        .from(schema.orders)
-        .where(eq(schema.orders.id, orderId))
-        .limit(1);
-      if (updated.length === 0) return { order: null, storageMode: "d1" };
-      const approvals = await db
-        .select()
-        .from(schema.videoApprovals)
-        .where(eq(schema.videoApprovals.orderId, orderId))
-        .limit(1);
-
-      return {
-        order: mapOrderRowsToComposite(updated[0], approvals[0] ?? null),
-        storageMode: "d1",
-      };
-    } catch {
-      // Fall back
-    }
+  if (nextStatus === "approved_to_ship") {
+    throw new DomainError(
+      409,
+      "APPROVAL_REQUIRED",
+      'Orders can only enter "approved_to_ship" via buyer sign-off on /approve/[token].'
+    );
   }
 
+  if (nextStatus === "pending_payment") {
+    throw new DomainError(
+      409,
+      "INVALID_STATUS_TRANSITION",
+      'Orders cannot be reverted to "pending_payment".'
+    );
+  }
+
+  if (ctx.kind === "d1") {
+    const found = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, orderId))
+      .limit(1);
+
+    if (found.length === 0) {
+      return { order: null, storageMode: "d1" };
+    }
+
+    const current = found[0];
+    const currentStatus = current.status as OrderStatus;
+    const { latest, count } = await getLatestApprovalForOrderD1(ctx.d1, orderId);
+
+    if (currentStatus === nextStatus) {
+      return {
+        order: mapOrderRowsToComposite(current, latest, count),
+        storageMode: "d1",
+      };
+    }
+
+    if (currentStatus === "shipped" || currentStatus === "cancelled") {
+      throw new DomainError(
+        409,
+        "ORDER_TERMINAL",
+        `Order ${current.orderNumber} is already "${currentStatus}" and cannot be changed.`
+      );
+    }
+
+    if (nextStatus === "cancelled") {
+      if (!CANCELLABLE_STATUSES.has(currentStatus)) {
+        throw new DomainError(
+          409,
+          "INVALID_STATUS_TRANSITION",
+          `Cannot cancel order in status "${currentStatus}".`
+        );
+      }
+
+      const batchRes = await ctx.d1.batch([
+        ctx.d1
+          .prepare(
+            `UPDATE orders
+             SET status = 'cancelled', updated_at = ?
+             WHERE id = ?
+               AND status IN ('pending_payment', 'paid_awaiting_video', 'video_ready', 'approved_to_ship')`
+          )
+          .bind(now, orderId),
+        ctx.d1
+          .prepare(
+            `UPDATE products
+             SET stock_count = stock_count + ?, updated_at = ?
+             WHERE id = ?
+               AND EXISTS (
+                 SELECT 1 FROM orders
+                 WHERE id = ? AND status = 'cancelled' AND updated_at = ?
+               )`
+          )
+          .bind(current.quantity, now, current.productId, orderId, now),
+      ]);
+
+      if ((batchRes[0]?.meta?.changes ?? 0) !== 1) {
+        throw new DomainError(
+          409,
+          "CONCURRENT_STATUS_CHANGE",
+          "Order status changed concurrently; refresh and retry."
+        );
+      }
+    } else if (nextStatus === "paid_awaiting_video") {
+      if (currentStatus !== "pending_payment") {
+        throw new DomainError(
+          409,
+          "INVALID_STATUS_TRANSITION",
+          `Can only move from "pending_payment" to "paid_awaiting_video".`
+        );
+      }
+      const res = await ctx.d1
+        .prepare(
+          `UPDATE orders SET status = 'paid_awaiting_video', updated_at = ?
+           WHERE id = ? AND status = 'pending_payment'`
+        )
+        .bind(now, orderId)
+        .run();
+      if ((res.meta?.changes ?? 0) !== 1) {
+        throw new DomainError(
+          409,
+          "CONCURRENT_STATUS_CHANGE",
+          "Order status changed concurrently; refresh and retry."
+        );
+      }
+    } else if (nextStatus === "video_ready") {
+      if (currentStatus !== "paid_awaiting_video") {
+        throw new DomainError(
+          409,
+          "INVALID_STATUS_TRANSITION",
+          `Order must be "paid_awaiting_video" before marking "video_ready".`
+        );
+      }
+      if (!latest?.r2ObjectKey || latest.approvedAt) {
+        throw new DomainError(
+          409,
+          "VIDEO_NOT_READY",
+          "Upload and attach an unapproved inspection video in R2 before marking video_ready."
+        );
+      }
+      const r2Check = await verifyInspectionVideoInR2(
+        ctx.env.MEDIA,
+        orderId,
+        latest.r2ObjectKey
+      );
+      if (!r2Check.ok) {
+        throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
+      }
+      const res = await ctx.d1
+        .prepare(
+          `UPDATE orders SET status = 'video_ready', updated_at = ?
+           WHERE id = ? AND status = 'paid_awaiting_video'`
+        )
+        .bind(now, orderId)
+        .run();
+      if ((res.meta?.changes ?? 0) !== 1) {
+        throw new DomainError(
+          409,
+          "CONCURRENT_STATUS_CHANGE",
+          "Order status changed concurrently; refresh and retry."
+        );
+      }
+    } else if (nextStatus === "shipped") {
+      if (currentStatus !== "approved_to_ship") {
+        throw new DomainError(
+          409,
+          "APPROVAL_REQUIRED",
+          'Order must be buyer-approved ("approved_to_ship") before marking shipped.'
+        );
+      }
+      if (!latest?.approvedAt || !latest.r2ObjectKey) {
+        throw new DomainError(
+          409,
+          "APPROVAL_EVIDENCE_MISSING",
+          "Cannot mark shipped without a signed buyer approval record and verified inspection video."
+        );
+      }
+      const res = await ctx.d1
+        .prepare(
+          `UPDATE orders SET status = 'shipped', updated_at = ?
+           WHERE id = ? AND status = 'approved_to_ship'`
+        )
+        .bind(now, orderId)
+        .run();
+      if ((res.meta?.changes ?? 0) !== 1) {
+        throw new DomainError(
+          409,
+          "CONCURRENT_STATUS_CHANGE",
+          "Order status changed concurrently; refresh and retry."
+        );
+      }
+    }
+
+    const [updated] = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, orderId))
+      .limit(1);
+
+    return {
+      order: updated ? mapOrderRowsToComposite(updated, latest, count) : null,
+      storageMode: "d1",
+    };
+  }
+
+  // Explicit local fallback
   const store = getFallbackStore();
-  const target = store.orders.get(orderId);
-  if (!target) return { order: null, storageMode: "fallback" };
-  target.status = status;
-  target.updatedAt = now;
-  return { order: target, storageMode: "fallback" };
+  const entry = store.orders.get(orderId);
+  if (!entry) return { order: null, storageMode: "fallback" };
+
+  const currentStatus = entry.order.status;
+  const latest =
+    entry.approvals.length > 0
+      ? entry.approvals[entry.approvals.length - 1]
+      : null;
+
+  if (currentStatus === nextStatus) {
+    return { order: toOrderWithApproval(entry), storageMode: "fallback" };
+  }
+  if (currentStatus === "shipped" || currentStatus === "cancelled") {
+    throw new DomainError(
+      409,
+      "ORDER_TERMINAL",
+      `Order ${entry.order.orderNumber} is already "${currentStatus}" and cannot be changed.`
+    );
+  }
+
+  if (nextStatus === "cancelled") {
+    entry.order.status = "cancelled";
+    entry.order.updatedAt = now;
+    const prod = store.products.get(entry.order.productSlug);
+    if (prod) {
+      prod.stockCount += entry.order.quantity;
+      prod.updatedAt = now;
+    }
+  } else if (nextStatus === "paid_awaiting_video") {
+    if (currentStatus !== "pending_payment") {
+      throw new DomainError(
+        409,
+        "INVALID_STATUS_TRANSITION",
+        'Can only move from "pending_payment" to "paid_awaiting_video".'
+      );
+    }
+    entry.order.status = "paid_awaiting_video";
+    entry.order.updatedAt = now;
+  } else if (nextStatus === "video_ready") {
+    if (currentStatus !== "paid_awaiting_video") {
+      throw new DomainError(
+        409,
+        "INVALID_STATUS_TRANSITION",
+        'Order must be "paid_awaiting_video" before marking "video_ready".'
+      );
+    }
+    if (!latest?.r2ObjectKey || latest.approvedAt) {
+      throw new DomainError(
+        409,
+        "VIDEO_NOT_READY",
+        "Upload and attach an unapproved inspection video in R2 before marking video_ready."
+      );
+    }
+    const r2Check = await verifyInspectionVideoInR2(
+      ctx.env.MEDIA,
+      orderId,
+      latest.r2ObjectKey
+    );
+    if (!r2Check.ok) {
+      throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
+    }
+    entry.order.status = "video_ready";
+    entry.order.updatedAt = now;
+  } else if (nextStatus === "shipped") {
+    if (currentStatus !== "approved_to_ship") {
+      throw new DomainError(
+        409,
+        "APPROVAL_REQUIRED",
+        'Order must be buyer-approved ("approved_to_ship") before marking shipped.'
+      );
+    }
+    if (!latest?.approvedAt || !latest.r2ObjectKey) {
+      throw new DomainError(
+        409,
+        "APPROVAL_EVIDENCE_MISSING",
+        "Cannot mark shipped without a signed buyer approval record and verified inspection video."
+      );
+    }
+    entry.order.status = "shipped";
+    entry.order.updatedAt = now;
+  }
+
+  return { order: toOrderWithApproval(entry), storageMode: "fallback" };
 }
 
 export interface AttachInspectionVideoInput {
@@ -1081,122 +1838,453 @@ export interface AttachInspectionVideoInput {
   pieceCountVerified?: number | null;
   videoNotes?: string | null;
   videoPosterUrl?: string | null;
+  /**
+   * Required when replacing an already-approved video: preserves the original
+   * approved video_approvals record untouched and creates a new pending approval token.
+   */
+  replaceApprovedVideo?: boolean;
+}
+
+export interface AttachInspectionVideoResult {
+  order: OrderWithApproval | null;
+  videoReady: boolean;
+  shouldNotifyReady: boolean;
+  replacedApprovedRecord: boolean;
+  storageMode: StorageMode;
 }
 
 export async function attachInspectionVideo(
   input: AttachInspectionVideoInput
-): Promise<{ order: OrderWithApproval | null; storageMode: StorageMode }> {
-  const now = new Date().toISOString();
-  const { db, mode } = await getDb();
+): Promise<AttachInspectionVideoResult> {
+  const ctx = await requireStorage();
+  const now = uniqueIsoTimestamp();
+  const providedKey =
+    typeof input.r2ObjectKey === "string" && input.r2ObjectKey.trim().length > 0
+      ? input.r2ObjectKey.trim()
+      : null;
 
-  if (db && mode === "d1") {
-    try {
-      const orderRows = await db
+  if (ctx.kind === "d1") {
+    const orderRows = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, input.orderId))
+      .limit(1);
+
+    if (orderRows.length === 0) {
+      return {
+        order: null,
+        videoReady: false,
+        shouldNotifyReady: false,
+        replacedApprovedRecord: false,
+        storageMode: "d1",
+      };
+    }
+
+    const existingOrder = orderRows[0];
+    const orderStatus = existingOrder.status as OrderStatus;
+
+    if (
+      orderStatus === "pending_payment" ||
+      orderStatus === "cancelled" ||
+      orderStatus === "shipped"
+    ) {
+      throw new DomainError(
+        409,
+        "INVALID_ORDER_STATUS",
+        orderStatus === "pending_payment"
+          ? "Order must be paid before attaching inspection evidence or marking video ready."
+          : `Inspection records cannot be modified for orders in status "${orderStatus}".`
+      );
+    }
+
+    const { latest: currentApproval } = await getLatestApprovalForOrderD1(
+      ctx.d1,
+      input.orderId
+    );
+
+    // Post-approval locking (Finding 4): never mutate an already-approved record
+    if (currentApproval?.approvedAt || orderStatus === "approved_to_ship") {
+      if (!input.replaceApprovedVideo) {
+        throw new DomainError(
+          409,
+          "APPROVAL_LOCKED",
+          "Inspection video, scale weight, and piece count are locked after buyer sign-off. Upload a new video with replaceApprovedVideo=true to issue a fresh approval request while preserving the original audit record."
+        );
+      }
+
+      if (!providedKey) {
+        throw new DomainError(
+          400,
+          "NEW_VIDEO_REQUIRED",
+          "Replacing an approved inspection video requires uploading a new video to R2."
+        );
+      }
+
+      if (currentApproval?.r2ObjectKey && providedKey === currentApproval.r2ObjectKey) {
+        throw new DomainError(
+          400,
+          "SAME_VIDEO_KEY",
+          "Upload a new inspection video file before replacing the previously approved video."
+        );
+      }
+
+      const r2Check = await verifyInspectionVideoInR2(
+        ctx.env.MEDIA,
+        input.orderId,
+        providedKey
+      );
+      if (!r2Check.ok) {
+        throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
+      }
+
+      const newApprovalId = `appr-${crypto.randomUUID()}`;
+      const newToken = generateApprovalToken();
+      const posterUrl =
+        input.videoPosterUrl ??
+        currentApproval?.videoPosterUrl ??
+        "/images/inspection-video-still.jpg";
+      const nextWeight =
+        input.lotScaleWeightKg !== undefined
+          ? input.lotScaleWeightKg
+          : (currentApproval?.lotScaleWeightKg ?? null);
+      const nextPieces =
+        input.pieceCountVerified !== undefined
+          ? input.pieceCountVerified
+          : (currentApproval?.pieceCountVerified ?? null);
+      const nextNotes =
+        input.videoNotes !== undefined
+          ? input.videoNotes
+          : (currentApproval?.videoNotes ?? null);
+
+      const batchRes = await ctx.d1.batch([
+        ctx.d1
+          .prepare(
+            `INSERT INTO video_approvals (
+               id, order_id, token, r2_object_key, video_poster_url, video_notes,
+               lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip,
+               approved_user_agent, created_at
+             )
+             SELECT ?, o.id, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?
+             FROM orders o
+             WHERE o.id = ? AND o.status = 'approved_to_ship'`
+          )
+          .bind(
+            newApprovalId,
+            newToken,
+            providedKey,
+            posterUrl,
+            nextNotes,
+            nextWeight,
+            nextPieces,
+            now,
+            input.orderId
+          ),
+        ctx.d1
+          .prepare(
+            `UPDATE orders
+             SET status = 'video_ready', updated_at = ?
+             WHERE id = ? AND status = 'approved_to_ship'
+               AND EXISTS (SELECT 1 FROM video_approvals WHERE id = ?)`
+          )
+          .bind(now, input.orderId, newApprovalId),
+      ]);
+
+      if (
+        (batchRes[0]?.meta?.changes ?? 0) !== 1 ||
+        (batchRes[1]?.meta?.changes ?? 0) !== 1
+      ) {
+        throw new DomainError(
+          409,
+          "CONCURRENT_STATUS_CHANGE",
+          "Unable to replace approved video because order status changed concurrently."
+        );
+      }
+
+      const [updatedOrder] = await ctx.db
         .select()
         .from(schema.orders)
         .where(eq(schema.orders.id, input.orderId))
         .limit(1);
-      if (orderRows.length === 0) {
-        return { order: null, storageMode: "d1" };
-      }
-      const existingOrder = orderRows[0];
-
-      const existingApprovals = await db
-        .select()
-        .from(schema.videoApprovals)
-        .where(eq(schema.videoApprovals.orderId, input.orderId))
-        .limit(1);
-
-      if (existingApprovals.length > 0) {
-        const current = existingApprovals[0];
-        await db
-          .update(schema.videoApprovals)
-          .set({
-            r2ObjectKey:
-              input.r2ObjectKey !== undefined
-                ? input.r2ObjectKey
-                : current.r2ObjectKey,
-            lotScaleWeightKg:
-              input.lotScaleWeightKg !== undefined
-                ? input.lotScaleWeightKg
-                : current.lotScaleWeightKg,
-            pieceCountVerified:
-              input.pieceCountVerified !== undefined
-                ? input.pieceCountVerified
-                : current.pieceCountVerified,
-            videoNotes:
-              input.videoNotes !== undefined
-                ? input.videoNotes
-                : current.videoNotes,
-            videoPosterUrl:
-              input.videoPosterUrl !== undefined && input.videoPosterUrl !== null
-                ? input.videoPosterUrl
-                : current.videoPosterUrl,
-          })
-          .where(eq(schema.videoApprovals.id, current.id));
-      } else {
-        await db.insert(schema.videoApprovals).values({
-          id: `appr-${crypto.randomUUID()}`,
-          orderId: input.orderId,
-          token: generateApprovalToken(),
-          r2ObjectKey: input.r2ObjectKey ?? null,
-          videoPosterUrl:
-            input.videoPosterUrl ?? "/images/inspection-video-still.jpg",
-          videoNotes: input.videoNotes ?? null,
-          lotScaleWeightKg: input.lotScaleWeightKg ?? null,
-          pieceCountVerified: input.pieceCountVerified ?? null,
-          approvedAt: null,
-          approvedIp: null,
-          approvedUserAgent: null,
-          createdAt: now,
-        });
-      }
-
-      const nextStatus: OrderStatus =
-        existingOrder.status === "approved_to_ship" ||
-        existingOrder.status === "shipped"
-          ? (existingOrder.status as OrderStatus)
-          : "video_ready";
-
-      await db
-        .update(schema.orders)
-        .set({ status: nextStatus, updatedAt: now })
-        .where(eq(schema.orders.id, input.orderId));
-
-      const [updatedOrder] = await db
-        .select()
-        .from(schema.orders)
-        .where(eq(schema.orders.id, input.orderId))
-        .limit(1);
-      const [updatedApproval] = await db
-        .select()
-        .from(schema.videoApprovals)
-        .where(eq(schema.videoApprovals.orderId, input.orderId))
-        .limit(1);
+      const { latest, count } = await getLatestApprovalForOrderD1(
+        ctx.d1,
+        input.orderId
+      );
 
       return {
         order: updatedOrder
-          ? mapOrderRowsToComposite(updatedOrder, updatedApproval ?? null)
+          ? mapOrderRowsToComposite(updatedOrder, latest, count)
           : null,
+        videoReady: true,
+        shouldNotifyReady: true,
+        replacedApprovedRecord: true,
         storageMode: "d1",
       };
-    } catch {
-      // Fall back
+    }
+
+    // Unapproved paid order (paid_awaiting_video or video_ready)
+    const effectiveKey = providedKey ?? currentApproval?.r2ObjectKey ?? null;
+    const isAttachingNewVideo = providedKey !== null;
+
+    if (effectiveKey) {
+      const r2Check = await verifyInspectionVideoInR2(
+        ctx.env.MEDIA,
+        input.orderId,
+        effectiveKey
+      );
+      if (!r2Check.ok) {
+        throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
+      }
+    }
+
+    const nextWeight =
+      input.lotScaleWeightKg !== undefined
+        ? input.lotScaleWeightKg
+        : (currentApproval?.lotScaleWeightKg ?? null);
+    const nextPieces =
+      input.pieceCountVerified !== undefined
+        ? input.pieceCountVerified
+        : (currentApproval?.pieceCountVerified ?? null);
+    const nextNotes =
+      input.videoNotes !== undefined
+        ? input.videoNotes
+        : (currentApproval?.videoNotes ?? null);
+    const nextPoster =
+      input.videoPosterUrl !== undefined && input.videoPosterUrl !== null
+        ? input.videoPosterUrl
+        : (currentApproval?.videoPosterUrl ?? "/images/inspection-video-still.jpg");
+
+    const shouldBeVideoReady = Boolean(effectiveKey);
+    const nextOrderStatus: OrderStatus = shouldBeVideoReady
+      ? "video_ready"
+      : "paid_awaiting_video";
+
+    if (currentApproval) {
+      const batchRes = await ctx.d1.batch([
+        ctx.d1
+          .prepare(
+            `UPDATE video_approvals
+             SET r2_object_key = ?,
+                 lot_scale_weight_kg = ?,
+                 piece_count_verified = ?,
+                 video_notes = ?,
+                 video_poster_url = ?
+             WHERE id = ? AND approved_at IS NULL`
+          )
+          .bind(
+            effectiveKey,
+            nextWeight,
+            nextPieces,
+            nextNotes,
+            nextPoster,
+            currentApproval.id
+          ),
+        ctx.d1
+          .prepare(
+            `UPDATE orders
+             SET status = ?, updated_at = ?
+             WHERE id = ? AND status IN ('paid_awaiting_video', 'video_ready')`
+          )
+          .bind(nextOrderStatus, now, input.orderId),
+      ]);
+
+      if (
+        (batchRes[0]?.meta?.changes ?? 0) !== 1 ||
+        (batchRes[1]?.meta?.changes ?? 0) !== 1
+      ) {
+        throw new DomainError(
+          409,
+          "APPROVAL_LOCKED",
+          "Order approval state changed concurrently; refresh before editing."
+        );
+      }
+    } else {
+      const newApprovalId = `appr-${crypto.randomUUID()}`;
+      const newToken = generateApprovalToken();
+      const batchRes = await ctx.d1.batch([
+        ctx.d1
+          .prepare(
+            `INSERT INTO video_approvals (
+               id, order_id, token, r2_object_key, video_poster_url, video_notes,
+               lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip,
+               approved_user_agent, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`
+          )
+          .bind(
+            newApprovalId,
+            input.orderId,
+            newToken,
+            effectiveKey,
+            nextPoster,
+            nextNotes,
+            nextWeight,
+            nextPieces,
+            now
+          ),
+        ctx.d1
+          .prepare(
+            `UPDATE orders
+             SET status = ?, updated_at = ?
+             WHERE id = ? AND status IN ('paid_awaiting_video', 'video_ready')`
+          )
+          .bind(nextOrderStatus, now, input.orderId),
+      ]);
+
+      if ((batchRes[1]?.meta?.changes ?? 0) !== 1) {
+        throw new DomainError(
+          409,
+          "CONCURRENT_STATUS_CHANGE",
+          "Order status changed concurrently; refresh and retry."
+        );
+      }
+    }
+
+    const [updatedOrder] = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, input.orderId))
+      .limit(1);
+    const { latest, count } = await getLatestApprovalForOrderD1(
+      ctx.d1,
+      input.orderId
+    );
+
+    return {
+      order: updatedOrder
+        ? mapOrderRowsToComposite(updatedOrder, latest, count)
+        : null,
+      videoReady: shouldBeVideoReady,
+      shouldNotifyReady:
+        shouldBeVideoReady &&
+        (isAttachingNewVideo || orderStatus !== "video_ready"),
+      replacedApprovedRecord: false,
+      storageMode: "d1",
+    };
+  }
+
+  // Explicit local fallback store (enforces exact same rules!)
+  const store = getFallbackStore();
+  const entry = store.orders.get(input.orderId);
+  if (!entry) {
+    return {
+      order: null,
+      videoReady: false,
+      shouldNotifyReady: false,
+      replacedApprovedRecord: false,
+      storageMode: "fallback",
+    };
+  }
+
+  const orderStatus = entry.order.status;
+  if (
+    orderStatus === "pending_payment" ||
+    orderStatus === "cancelled" ||
+    orderStatus === "shipped"
+  ) {
+    throw new DomainError(
+      409,
+      "INVALID_ORDER_STATUS",
+      orderStatus === "pending_payment"
+        ? "Order must be paid before attaching inspection evidence or marking video ready."
+        : `Inspection records cannot be modified for orders in status "${orderStatus}".`
+    );
+  }
+
+  const currentApproval =
+    entry.approvals.length > 0
+      ? entry.approvals[entry.approvals.length - 1]
+      : null;
+
+  if (currentApproval?.approvedAt || orderStatus === "approved_to_ship") {
+    if (!input.replaceApprovedVideo) {
+      throw new DomainError(
+        409,
+        "APPROVAL_LOCKED",
+        "Inspection video, scale weight, and piece count are locked after buyer sign-off. Upload a new video with replaceApprovedVideo=true to issue a fresh approval request while preserving the original audit record."
+      );
+    }
+    if (!providedKey) {
+      throw new DomainError(
+        400,
+        "NEW_VIDEO_REQUIRED",
+        "Replacing an approved inspection video requires uploading a new video to R2."
+      );
+    }
+    if (currentApproval?.r2ObjectKey && providedKey === currentApproval.r2ObjectKey) {
+      throw new DomainError(
+        400,
+        "SAME_VIDEO_KEY",
+        "Upload a new inspection video file before replacing the previously approved video."
+      );
+    }
+    const r2Check = await verifyInspectionVideoInR2(
+      ctx.env.MEDIA,
+      input.orderId,
+      providedKey
+    );
+    if (!r2Check.ok) {
+      throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
+    }
+
+    const newToken = generateApprovalToken();
+    const newApproval: VideoApprovalRecord = {
+      id: `appr-${crypto.randomUUID()}`,
+      token: newToken,
+      r2ObjectKey: providedKey,
+      videoPosterUrl:
+        input.videoPosterUrl ??
+        currentApproval?.videoPosterUrl ??
+        "/images/inspection-video-still.jpg",
+      videoNotes:
+        input.videoNotes !== undefined
+          ? input.videoNotes
+          : (currentApproval?.videoNotes ?? null),
+      lotScaleWeightKg:
+        input.lotScaleWeightKg !== undefined
+          ? input.lotScaleWeightKg
+          : (currentApproval?.lotScaleWeightKg ?? null),
+      pieceCountVerified:
+        input.pieceCountVerified !== undefined
+          ? input.pieceCountVerified
+          : (currentApproval?.pieceCountVerified ?? null),
+      approvedAt: null,
+      approvedIp: null,
+      approvedUserAgent: null,
+      createdAt: now,
+    };
+
+    entry.approvals.push(newApproval);
+    store.approvalTokenToOrderId.set(newToken, entry.order.id);
+    entry.order.status = "video_ready";
+    entry.order.updatedAt = now;
+
+    return {
+      order: toOrderWithApproval(entry),
+      videoReady: true,
+      shouldNotifyReady: true,
+      replacedApprovedRecord: true,
+      storageMode: "fallback",
+    };
+  }
+
+  const effectiveKey = providedKey ?? currentApproval?.r2ObjectKey ?? null;
+  const isAttachingNewVideo = providedKey !== null;
+  if (effectiveKey) {
+    const r2Check = await verifyInspectionVideoInR2(
+      ctx.env.MEDIA,
+      input.orderId,
+      effectiveKey
+    );
+    if (!r2Check.ok) {
+      throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
     }
   }
 
-  const store = getFallbackStore();
-  const target = store.orders.get(input.orderId);
-  if (!target) {
-    return { order: null, storageMode: "fallback" };
-  }
-
-  if (!target.approval) {
+  if (!currentApproval) {
     const token = generateApprovalToken();
-    target.approval = {
+    const created: VideoApprovalRecord = {
       id: `appr-${crypto.randomUUID()}`,
       token,
-      r2ObjectKey: input.r2ObjectKey ?? null,
+      r2ObjectKey: effectiveKey,
       videoPosterUrl:
         input.videoPosterUrl ?? "/images/inspection-video-still.jpg",
       videoNotes: input.videoNotes ?? null,
@@ -1207,80 +2295,108 @@ export async function attachInspectionVideo(
       approvedUserAgent: null,
       createdAt: now,
     };
-    store.approvalTokenToOrderId.set(token, target.id);
+    entry.approvals.push(created);
+    store.approvalTokenToOrderId.set(token, entry.order.id);
   } else {
-    if (input.r2ObjectKey !== undefined) {
-      target.approval.r2ObjectKey = input.r2ObjectKey;
-    }
+    currentApproval.r2ObjectKey = effectiveKey;
     if (input.lotScaleWeightKg !== undefined) {
-      target.approval.lotScaleWeightKg = input.lotScaleWeightKg;
+      currentApproval.lotScaleWeightKg = input.lotScaleWeightKg;
     }
     if (input.pieceCountVerified !== undefined) {
-      target.approval.pieceCountVerified = input.pieceCountVerified;
+      currentApproval.pieceCountVerified = input.pieceCountVerified;
     }
     if (input.videoNotes !== undefined) {
-      target.approval.videoNotes = input.videoNotes;
+      currentApproval.videoNotes = input.videoNotes;
     }
     if (input.videoPosterUrl) {
-      target.approval.videoPosterUrl = input.videoPosterUrl;
+      currentApproval.videoPosterUrl = input.videoPosterUrl;
     }
   }
 
-  if (target.status !== "approved_to_ship" && target.status !== "shipped") {
-    target.status = "video_ready";
-  }
-  target.updatedAt = now;
-  store.orders.set(target.id, target);
+  const shouldBeVideoReady = Boolean(effectiveKey);
+  entry.order.status = shouldBeVideoReady ? "video_ready" : "paid_awaiting_video";
+  entry.order.updatedAt = now;
 
-  return { order: target, storageMode: "fallback" };
+  return {
+    order: toOrderWithApproval(entry),
+    videoReady: shouldBeVideoReady,
+    shouldNotifyReady:
+      shouldBeVideoReady &&
+      (isAttachingNewVideo || orderStatus !== "video_ready"),
+    replacedApprovedRecord: false,
+    storageMode: "fallback",
+  };
 }
 
 export async function getApprovalByToken(token: string): Promise<{
   approval: ApprovalPortalPayload | null;
   r2ObjectKey: string | null;
   orderEmail: string | null;
+  isLatest: boolean;
   storageMode: StorageMode;
 }> {
-  const { db, mode } = await getDb();
+  const ctx = await requireStorage();
 
-  if (db && mode === "d1") {
-    try {
-      const approvalRows = await db
-        .select()
-        .from(schema.videoApprovals)
-        .where(eq(schema.videoApprovals.token, token))
-        .limit(1);
+  if (ctx.kind === "d1") {
+    const approvalRows = await ctx.db
+      .select()
+      .from(schema.videoApprovals)
+      .where(eq(schema.videoApprovals.token, token))
+      .limit(1);
 
-      if (approvalRows.length > 0) {
-        const approvalRow = approvalRows[0];
-        const orderRows = await db
-          .select()
-          .from(schema.orders)
-          .where(eq(schema.orders.id, approvalRow.orderId))
-          .limit(1);
-
-        if (orderRows.length > 0) {
-          const composite = mapOrderRowsToComposite(orderRows[0], approvalRow);
-          return {
-            approval: buildApprovalPayload(composite),
-            r2ObjectKey: approvalRow.r2ObjectKey,
-            orderEmail: composite.buyerEmail,
-            storageMode: "d1",
-          };
-        }
-      }
-      // Check if D1 has orders; if not and demo token is requested, allow fallback
-      if (token !== "demo-lot-260408") {
-        return {
-          approval: null,
-          r2ObjectKey: null,
-          orderEmail: null,
-          storageMode: "d1",
-        };
-      }
-    } catch {
-      // Fall back
+    if (approvalRows.length === 0) {
+      return {
+        approval: null,
+        r2ObjectKey: null,
+        orderEmail: null,
+        isLatest: false,
+        storageMode: "d1",
+      };
     }
+
+    const approvalRow = approvalRows[0];
+    const orderRows = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, approvalRow.orderId))
+      .limit(1);
+
+    if (orderRows.length === 0) {
+      return {
+        approval: null,
+        r2ObjectKey: null,
+        orderEmail: null,
+        isLatest: false,
+        storageMode: "d1",
+      };
+    }
+
+    const { latest, count } = await getLatestApprovalForOrderD1(
+      ctx.d1,
+      approvalRow.orderId
+    );
+    const record: VideoApprovalRecord = {
+      id: approvalRow.id,
+      token: approvalRow.token,
+      r2ObjectKey: approvalRow.r2ObjectKey,
+      videoPosterUrl: approvalRow.videoPosterUrl,
+      videoNotes: approvalRow.videoNotes,
+      lotScaleWeightKg: approvalRow.lotScaleWeightKg,
+      pieceCountVerified: approvalRow.pieceCountVerified,
+      approvedAt: approvalRow.approvedAt,
+      approvedIp: approvalRow.approvedIp,
+      approvedUserAgent: approvalRow.approvedUserAgent,
+      createdAt: approvalRow.createdAt,
+    };
+    const composite = mapOrderRowsToComposite(orderRows[0], record, count);
+
+    return {
+      approval: buildApprovalPayload(composite, record),
+      r2ObjectKey: record.r2ObjectKey,
+      orderEmail: composite.buyerEmail,
+      isLatest: latest?.id === record.id,
+      storageMode: "d1",
+    };
   }
 
   const store = getFallbackStore();
@@ -1290,23 +2406,39 @@ export async function getApprovalByToken(token: string): Promise<{
       approval: null,
       r2ObjectKey: null,
       orderEmail: null,
+      isLatest: false,
       storageMode: "fallback",
     };
   }
-  const order = store.orders.get(orderId);
-  if (!order || !order.approval) {
+  const entry = store.orders.get(orderId);
+  if (!entry) {
     return {
       approval: null,
       r2ObjectKey: null,
       orderEmail: null,
+      isLatest: false,
       storageMode: "fallback",
     };
   }
 
+  const matched = entry.approvals.find((a) => a.token === token);
+  if (!matched) {
+    return {
+      approval: null,
+      r2ObjectKey: null,
+      orderEmail: null,
+      isLatest: false,
+      storageMode: "fallback",
+    };
+  }
+
+  const latest = entry.approvals[entry.approvals.length - 1];
+  const composite = toOrderWithApproval(entry);
   return {
-    approval: buildApprovalPayload(order),
-    r2ObjectKey: order.approval.r2ObjectKey,
-    orderEmail: order.buyerEmail,
+    approval: buildApprovalPayload(composite, matched),
+    r2ObjectKey: matched.r2ObjectKey,
+    orderEmail: entry.order.buyerEmail,
+    isLatest: latest?.id === matched.id,
     storageMode: "fallback",
   };
 }
@@ -1321,96 +2453,220 @@ export async function recordVideoApproval(input: {
   alreadyApproved: boolean;
   storageMode: StorageMode;
 }> {
-  const now = new Date().toISOString();
-  const { db, mode } = await getDb();
+  const ctx = await requireStorage();
+  const now = uniqueIsoTimestamp();
 
-  if (db && mode === "d1") {
-    try {
-      const approvalRows = await db
+  if (ctx.kind === "d1") {
+    const approvalRows = await ctx.db
+      .select()
+      .from(schema.videoApprovals)
+      .where(eq(schema.videoApprovals.token, input.token))
+      .limit(1);
+
+    if (approvalRows.length === 0) {
+      return {
+        approval: null,
+        orderEmail: null,
+        alreadyApproved: false,
+        storageMode: "d1",
+      };
+    }
+
+    const approvalRow = approvalRows[0];
+    const orderRows = await ctx.db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, approvalRow.orderId))
+      .limit(1);
+
+    if (orderRows.length === 0) {
+      return {
+        approval: null,
+        orderEmail: null,
+        alreadyApproved: false,
+        storageMode: "d1",
+      };
+    }
+
+    const orderRow = orderRows[0];
+    const { latest, count } = await getLatestApprovalForOrderD1(
+      ctx.d1,
+      approvalRow.orderId
+    );
+    const currentRecord: VideoApprovalRecord = {
+      id: approvalRow.id,
+      token: approvalRow.token,
+      r2ObjectKey: approvalRow.r2ObjectKey,
+      videoPosterUrl: approvalRow.videoPosterUrl,
+      videoNotes: approvalRow.videoNotes,
+      lotScaleWeightKg: approvalRow.lotScaleWeightKg,
+      pieceCountVerified: approvalRow.pieceCountVerified,
+      approvedAt: approvalRow.approvedAt,
+      approvedIp: approvalRow.approvedIp,
+      approvedUserAgent: approvalRow.approvedUserAgent,
+      createdAt: approvalRow.createdAt,
+    };
+
+    if (approvalRow.approvedAt) {
+      const existingComposite = mapOrderRowsToComposite(
+        orderRow,
+        currentRecord,
+        count
+      );
+      return {
+        approval: buildApprovalPayload(existingComposite, currentRecord),
+        orderEmail: existingComposite.buyerEmail,
+        alreadyApproved: true,
+        storageMode: "d1",
+      };
+    }
+
+    if (latest?.id !== approvalRow.id) {
+      throw new DomainError(
+        409,
+        "APPROVAL_SUPERSEDED",
+        "This inspection link has been superseded by a newer video upload. Open the latest link sent to your WhatsApp or email."
+      );
+    }
+
+    if (orderRow.status !== "video_ready") {
+      throw new DomainError(
+        409,
+        "ORDER_NOT_READY_FOR_APPROVAL",
+        orderRow.status === "pending_payment"
+          ? "Payment must settle before this lot can be approved for dispatch."
+          : orderRow.status === "cancelled"
+            ? "Cancelled orders cannot be approved for dispatch."
+            : "This lot is not ready for pre-shipment sign-off yet."
+      );
+    }
+
+    if (!approvalRow.r2ObjectKey || approvalRow.r2ObjectKey.trim().length === 0) {
+      throw new DomainError(
+        409,
+        "VIDEO_NOT_UPLOADED",
+        "Pre-shipment inspection video has not been uploaded yet."
+      );
+    }
+
+    const r2Check = await verifyInspectionVideoInR2(
+      ctx.env.MEDIA,
+      orderRow.id,
+      approvalRow.r2ObjectKey
+    );
+    if (!r2Check.ok) {
+      throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
+    }
+
+    // Atomic conditional D1 batch: approval record + order status update succeed or roll back together
+    const batchRes = await ctx.d1.batch([
+      ctx.d1
+        .prepare(
+          `UPDATE video_approvals
+           SET approved_at = ?, approved_ip = ?, approved_user_agent = ?
+           WHERE id = ?
+             AND approved_at IS NULL
+             AND r2_object_key IS NOT NULL
+             AND trim(r2_object_key) != ''
+             AND EXISTS (
+               SELECT 1 FROM orders o
+               WHERE o.id = video_approvals.order_id
+                 AND o.status = 'video_ready'
+             )`
+        )
+        .bind(now, input.ip, input.userAgent, approvalRow.id),
+      ctx.d1
+        .prepare(
+          `UPDATE orders
+           SET status = 'approved_to_ship', updated_at = ?
+           WHERE id = ?
+             AND status = 'video_ready'
+             AND EXISTS (
+               SELECT 1 FROM video_approvals va
+               WHERE va.id = ?
+                 AND va.order_id = orders.id
+                 AND va.approved_at = ?
+             )`
+        )
+        .bind(now, orderRow.id, approvalRow.id, now),
+    ]);
+
+    const approvalUpdated = (batchRes[0]?.meta?.changes ?? 0) === 1;
+    const orderUpdated = (batchRes[1]?.meta?.changes ?? 0) === 1;
+
+    if (!approvalUpdated || !orderUpdated) {
+      // Re-read to handle idempotent concurrent double-submit cleanly
+      const [refetchedApproval] = await ctx.db
         .select()
         .from(schema.videoApprovals)
-        .where(eq(schema.videoApprovals.token, input.token))
+        .where(eq(schema.videoApprovals.id, approvalRow.id))
+        .limit(1);
+      const [refetchedOrder] = await ctx.db
+        .select()
+        .from(schema.orders)
+        .where(eq(schema.orders.id, orderRow.id))
         .limit(1);
 
-      if (approvalRows.length > 0) {
-        const approvalRow = approvalRows[0];
-        const orderRows = await db
-          .select()
-          .from(schema.orders)
-          .where(eq(schema.orders.id, approvalRow.orderId))
-          .limit(1);
-        if (orderRows.length === 0) {
-          return {
-            approval: null,
-            orderEmail: null,
-            alreadyApproved: false,
-            storageMode: "d1",
-          };
-        }
-
-        if (approvalRow.approvedAt) {
-          const existingComposite = mapOrderRowsToComposite(
-            orderRows[0],
-            approvalRow
-          );
-          return {
-            approval: buildApprovalPayload(existingComposite),
-            orderEmail: existingComposite.buyerEmail,
-            alreadyApproved: true,
-            storageMode: "d1",
-          };
-        }
-
-        await db
-          .update(schema.videoApprovals)
-          .set({
-            approvedAt: now,
-            approvedIp: input.ip,
-            approvedUserAgent: input.userAgent,
-          })
-          .where(eq(schema.videoApprovals.id, approvalRow.id));
-
-        await db
-          .update(schema.orders)
-          .set({
-            status: "approved_to_ship",
-            updatedAt: now,
-          })
-          .where(eq(schema.orders.id, approvalRow.orderId));
-
-        const updatedApproval: schema.VideoApprovalRow = {
-          ...approvalRow,
-          approvedAt: now,
-          approvedIp: input.ip,
-          approvedUserAgent: input.userAgent,
+      if (refetchedApproval?.approvedAt && refetchedOrder) {
+        const refRecord: VideoApprovalRecord = {
+          id: refetchedApproval.id,
+          token: refetchedApproval.token,
+          r2ObjectKey: refetchedApproval.r2ObjectKey,
+          videoPosterUrl: refetchedApproval.videoPosterUrl,
+          videoNotes: refetchedApproval.videoNotes,
+          lotScaleWeightKg: refetchedApproval.lotScaleWeightKg,
+          pieceCountVerified: refetchedApproval.pieceCountVerified,
+          approvedAt: refetchedApproval.approvedAt,
+          approvedIp: refetchedApproval.approvedIp,
+          approvedUserAgent: refetchedApproval.approvedUserAgent,
+          createdAt: refetchedApproval.createdAt,
         };
-        const updatedOrder: schema.OrderRow = {
-          ...orderRows[0],
-          status: "approved_to_ship",
-          updatedAt: now,
-        };
-        const composite = mapOrderRowsToComposite(updatedOrder, updatedApproval);
-
+        const composite = mapOrderRowsToComposite(
+          refetchedOrder,
+          refRecord,
+          count
+        );
         return {
-          approval: buildApprovalPayload(composite),
+          approval: buildApprovalPayload(composite, refRecord),
           orderEmail: composite.buyerEmail,
-          alreadyApproved: false,
+          alreadyApproved: true,
           storageMode: "d1",
         };
       }
-      if (input.token !== "demo-lot-260408") {
-        return {
-          approval: null,
-          orderEmail: null,
-          alreadyApproved: false,
-          storageMode: "d1",
-        };
-      }
-    } catch {
-      // Fall back
+
+      throw new DomainError(
+        409,
+        "APPROVAL_CONFLICT",
+        "Unable to complete pre-shipment sign-off because order or video state changed."
+      );
     }
+
+    const updatedRecord: VideoApprovalRecord = {
+      ...currentRecord,
+      approvedAt: now,
+      approvedIp: input.ip,
+      approvedUserAgent: input.userAgent,
+    };
+    const updatedOrder: schema.OrderRow = {
+      ...orderRow,
+      status: "approved_to_ship",
+      updatedAt: now,
+    };
+    const composite = mapOrderRowsToComposite(
+      updatedOrder,
+      updatedRecord,
+      count
+    );
+
+    return {
+      approval: buildApprovalPayload(composite, updatedRecord),
+      orderEmail: composite.buyerEmail,
+      alreadyApproved: false,
+      storageMode: "d1",
+    };
   }
 
+  // Explicit local fallback
   const store = getFallbackStore();
   const orderId = store.approvalTokenToOrderId.get(input.token);
   if (!orderId) {
@@ -1421,8 +2677,8 @@ export async function recordVideoApproval(input: {
       storageMode: "fallback",
     };
   }
-  const order = store.orders.get(orderId);
-  if (!order || !order.approval) {
+  const entry = store.orders.get(orderId);
+  if (!entry) {
     return {
       approval: null,
       orderEmail: null,
@@ -1431,25 +2687,72 @@ export async function recordVideoApproval(input: {
     };
   }
 
-  if (order.approval.approvedAt) {
+  const matched = entry.approvals.find((a) => a.token === input.token);
+  if (!matched) {
     return {
-      approval: buildApprovalPayload(order),
-      orderEmail: order.buyerEmail,
+      approval: null,
+      orderEmail: null,
+      alreadyApproved: false,
+      storageMode: "fallback",
+    };
+  }
+
+  if (matched.approvedAt) {
+    return {
+      approval: buildApprovalPayload(toOrderWithApproval(entry), matched),
+      orderEmail: entry.order.buyerEmail,
       alreadyApproved: true,
       storageMode: "fallback",
     };
   }
 
-  order.approval.approvedAt = now;
-  order.approval.approvedIp = input.ip;
-  order.approval.approvedUserAgent = input.userAgent;
-  order.status = "approved_to_ship";
-  order.updatedAt = now;
-  store.orders.set(order.id, order);
+  const latest = entry.approvals[entry.approvals.length - 1];
+  if (latest?.id !== matched.id) {
+    throw new DomainError(
+      409,
+      "APPROVAL_SUPERSEDED",
+      "This inspection link has been superseded by a newer video upload."
+    );
+  }
+
+  if (entry.order.status !== "video_ready") {
+    throw new DomainError(
+      409,
+      "ORDER_NOT_READY_FOR_APPROVAL",
+      entry.order.status === "pending_payment"
+        ? "Payment must settle before this lot can be approved for dispatch."
+        : entry.order.status === "cancelled"
+          ? "Cancelled orders cannot be approved for dispatch."
+          : "This lot is not ready for pre-shipment sign-off yet."
+    );
+  }
+
+  if (!matched.r2ObjectKey || matched.r2ObjectKey.trim().length === 0) {
+    throw new DomainError(
+      409,
+      "VIDEO_NOT_UPLOADED",
+      "Pre-shipment inspection video has not been uploaded yet."
+    );
+  }
+
+  const r2Check = await verifyInspectionVideoInR2(
+    ctx.env.MEDIA,
+    entry.order.id,
+    matched.r2ObjectKey
+  );
+  if (!r2Check.ok) {
+    throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
+  }
+
+  matched.approvedAt = now;
+  matched.approvedIp = input.ip;
+  matched.approvedUserAgent = input.userAgent;
+  entry.order.status = "approved_to_ship";
+  entry.order.updatedAt = now;
 
   return {
-    approval: buildApprovalPayload(order),
-    orderEmail: order.buyerEmail,
+    approval: buildApprovalPayload(toOrderWithApproval(entry), matched),
+    orderEmail: entry.order.buyerEmail,
     alreadyApproved: false,
     storageMode: "fallback",
   };
@@ -1472,7 +2775,8 @@ export interface CreateBulkInquiryInput {
 export async function createBulkInquiry(
   input: CreateBulkInquiryInput
 ): Promise<{ inquiry: BulkInquiryRecord; storageMode: StorageMode }> {
-  const now = new Date().toISOString();
+  const ctx = await requireStorage();
+  const now = uniqueIsoTimestamp();
   const record: BulkInquiryRecord = {
     id: `inq-${crypto.randomUUID()}`,
     contactName: input.contactName,
@@ -1490,29 +2794,24 @@ export async function createBulkInquiry(
     createdAt: now,
   };
 
-  const { db, mode } = await getDb();
-  if (db && mode === "d1") {
-    try {
-      await db.insert(schema.bulkInquiries).values({
-        id: record.id,
-        contactName: record.contactName,
-        email: record.email,
-        whatsapp: record.whatsapp,
-        businessName: record.businessName,
-        destinationCountry: record.destinationCountry,
-        targetWeightKg: record.targetWeightKg,
-        categoryFocus: record.categoryFocus,
-        shippingPreference: record.shippingPreference,
-        priorTrialOrderNumber: record.priorTrialOrderNumber,
-        estimatedCreditUsd: record.estimatedCreditUsd,
-        notes: record.notes,
-        status: record.status,
-        createdAt: record.createdAt,
-      });
-      return { inquiry: record, storageMode: "d1" };
-    } catch {
-      // Fall back
-    }
+  if (ctx.kind === "d1") {
+    await ctx.db.insert(schema.bulkInquiries).values({
+      id: record.id,
+      contactName: record.contactName,
+      email: record.email,
+      whatsapp: record.whatsapp,
+      businessName: record.businessName,
+      destinationCountry: record.destinationCountry,
+      targetWeightKg: record.targetWeightKg,
+      categoryFocus: record.categoryFocus,
+      shippingPreference: record.shippingPreference,
+      priorTrialOrderNumber: record.priorTrialOrderNumber,
+      estimatedCreditUsd: record.estimatedCreditUsd,
+      notes: record.notes,
+      status: record.status,
+      createdAt: record.createdAt,
+    });
+    return { inquiry: record, storageMode: "d1" };
   }
 
   const store = getFallbackStore();
@@ -1524,37 +2823,33 @@ export async function listBulkInquiries(): Promise<{
   items: BulkInquiryRecord[];
   storageMode: StorageMode;
 }> {
-  const { db, mode } = await getDb();
-  if (db && mode === "d1") {
-    try {
-      const rows = await db
-        .select()
-        .from(schema.bulkInquiries)
-        .orderBy(desc(schema.bulkInquiries.createdAt));
+  const ctx = await requireStorage();
+  if (ctx.kind === "d1") {
+    const rows = await ctx.db
+      .select()
+      .from(schema.bulkInquiries)
+      .orderBy(desc(schema.bulkInquiries.createdAt));
 
-      return {
-        items: rows.map((r) => ({
-          id: r.id,
-          contactName: r.contactName,
-          email: r.email,
-          whatsapp: r.whatsapp,
-          businessName: r.businessName,
-          destinationCountry: r.destinationCountry,
-          targetWeightKg: r.targetWeightKg,
-          categoryFocus: r.categoryFocus as BulkInquiryRecord["categoryFocus"],
-          shippingPreference:
-            r.shippingPreference as BulkInquiryRecord["shippingPreference"],
-          priorTrialOrderNumber: r.priorTrialOrderNumber,
-          estimatedCreditUsd: r.estimatedCreditUsd,
-          notes: r.notes,
-          status: r.status as BulkInquiryStatus,
-          createdAt: r.createdAt,
-        })),
-        storageMode: "d1",
-      };
-    } catch {
-      // Fall back
-    }
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        contactName: r.contactName,
+        email: r.email,
+        whatsapp: r.whatsapp,
+        businessName: r.businessName,
+        destinationCountry: r.destinationCountry,
+        targetWeightKg: r.targetWeightKg,
+        categoryFocus: r.categoryFocus as BulkInquiryRecord["categoryFocus"],
+        shippingPreference:
+          r.shippingPreference as BulkInquiryRecord["shippingPreference"],
+        priorTrialOrderNumber: r.priorTrialOrderNumber,
+        estimatedCreditUsd: r.estimatedCreditUsd,
+        notes: r.notes,
+        status: r.status as BulkInquiryStatus,
+        createdAt: r.createdAt,
+      })),
+      storageMode: "d1",
+    };
   }
 
   const store = getFallbackStore();
@@ -1568,49 +2863,44 @@ export async function updateBulkInquiryStatus(
   id: string,
   status: BulkInquiryStatus
 ): Promise<{ inquiry: BulkInquiryRecord | null; storageMode: StorageMode }> {
-  const { db, mode } = await getDb();
-  if (db && mode === "d1") {
-    try {
-      await db
-        .update(schema.bulkInquiries)
-        .set({ status })
-        .where(eq(schema.bulkInquiries.id, id));
-      const rows = await db
-        .select()
-        .from(schema.bulkInquiries)
-        .where(eq(schema.bulkInquiries.id, id))
-        .limit(1);
-      if (rows.length === 0) return { inquiry: null, storageMode: "d1" };
-      const r = rows[0];
-      return {
-        inquiry: {
-          id: r.id,
-          contactName: r.contactName,
-          email: r.email,
-          whatsapp: r.whatsapp,
-          businessName: r.businessName,
-          destinationCountry: r.destinationCountry,
-          targetWeightKg: r.targetWeightKg,
-          categoryFocus: r.categoryFocus as BulkInquiryRecord["categoryFocus"],
-          shippingPreference:
-            r.shippingPreference as BulkInquiryRecord["shippingPreference"],
-          priorTrialOrderNumber: r.priorTrialOrderNumber,
-          estimatedCreditUsd: r.estimatedCreditUsd,
-          notes: r.notes,
-          status: r.status as BulkInquiryStatus,
-          createdAt: r.createdAt,
-        },
-        storageMode: "d1",
-      };
-    } catch {
-      // Fall back
-    }
+  const ctx = await requireStorage();
+  if (ctx.kind === "d1") {
+    await ctx.db
+      .update(schema.bulkInquiries)
+      .set({ status })
+      .where(eq(schema.bulkInquiries.id, id));
+    const rows = await ctx.db
+      .select()
+      .from(schema.bulkInquiries)
+      .where(eq(schema.bulkInquiries.id, id))
+      .limit(1);
+    if (rows.length === 0) return { inquiry: null, storageMode: "d1" };
+    const r = rows[0];
+    return {
+      inquiry: {
+        id: r.id,
+        contactName: r.contactName,
+        email: r.email,
+        whatsapp: r.whatsapp,
+        businessName: r.businessName,
+        destinationCountry: r.destinationCountry,
+        targetWeightKg: r.targetWeightKg,
+        categoryFocus: r.categoryFocus as BulkInquiryRecord["categoryFocus"],
+        shippingPreference:
+          r.shippingPreference as BulkInquiryRecord["shippingPreference"],
+        priorTrialOrderNumber: r.priorTrialOrderNumber,
+        estimatedCreditUsd: r.estimatedCreditUsd,
+        notes: r.notes,
+        status: r.status as BulkInquiryStatus,
+        createdAt: r.createdAt,
+      },
+      storageMode: "d1",
+    };
   }
 
   const store = getFallbackStore();
-  const existing = store.inquiries.get(id);
-  if (!existing) return { inquiry: null, storageMode: "fallback" };
-  existing.status = status;
-  store.inquiries.set(id, existing);
-  return { inquiry: existing, storageMode: "fallback" };
+  const target = store.inquiries.get(id);
+  if (!target) return { inquiry: null, storageMode: "fallback" };
+  target.status = status;
+  return { inquiry: target, storageMode: "fallback" };
 }

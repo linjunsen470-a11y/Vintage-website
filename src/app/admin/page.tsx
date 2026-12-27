@@ -7,6 +7,7 @@ import {
   listBulkInquiries,
   listOrdersWithApprovals,
   listProducts,
+  releaseExpiredPendingOrders,
 } from "@/db";
 import { verifyAdminHeaders } from "@/lib/auth/cf-access";
 import { AdminConsoleClient } from "@/components/admin/admin-console-client";
@@ -55,6 +56,8 @@ export default async function AdminPage() {
       </>
     );
   }
+
+  await releaseExpiredPendingOrders();
 
   const [env, integration, ordersRes, productsRes, inquiriesRes] =
     await Promise.all([

@@ -47,6 +47,7 @@ export interface BaleProduct {
   highlights: string[];
   inspectionNotes: string;
   featured: boolean;
+  active?: boolean;
 }
 
 export interface UnboxingEvidenceClip {

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createBulkInquiry } from "@/db";
+import { DomainError, createBulkInquiry } from "@/db";
 import type {
   BulkInquiryRequestBody,
   BulkInquiryResponseBody,
@@ -145,6 +145,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json(responseBody, { status: 201 });
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:

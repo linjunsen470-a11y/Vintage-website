@@ -13,12 +13,26 @@ const ALLOWED_VIDEO_MIME_TYPES = new Set([
 const DEFAULT_EXPIRY_SECONDS = 600; // 10 minutes
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500 MB direct-to-R2 safety ceiling
 
-function sanitizePathSegment(value: string): string {
+export function sanitizePathSegment(value: string): string {
   return value
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
+}
+
+export function isValidInspectionObjectKey(
+  orderId: string,
+  objectKey: string
+): boolean {
+  const safeOrderId = sanitizePathSegment(orderId);
+  if (!safeOrderId) return false;
+  const trimmed = objectKey.trim();
+  if (!trimmed || trimmed.includes("..")) return false;
+  const prefix = `inspections/${safeOrderId}/`;
+  if (!trimmed.startsWith(prefix)) return false;
+  const filename = trimmed.slice(prefix.length);
+  return filename.length > 0 && !filename.includes("/") && /^[a-zA-Z0-9._-]+$/.test(filename);
 }
 
 export function validateVideoUploadParams(params: {
@@ -187,6 +201,13 @@ export type R2RangeBinding =
   | { offset?: number; length?: number }
   | { suffix?: number };
 
+export interface R2HeadObjectBinding {
+  key: string;
+  size: number;
+  httpEtag?: string;
+  httpMetadata?: R2HttpMetadataBinding;
+}
+
 export interface R2ObjectBodyBinding {
   body: ReadableStream<Uint8Array>;
   size: number;
@@ -196,10 +217,47 @@ export interface R2ObjectBodyBinding {
 }
 
 export interface R2BucketBinding {
+  head(key: string): Promise<R2HeadObjectBinding | null>;
   get(
     key: string,
     options?: { range?: R2RangeBinding }
   ): Promise<R2ObjectBodyBinding | null>;
+}
+
+/**
+ * Verifies that an inspection video object key belongs to the order and actually
+ * exists as a non-empty object in private R2 storage.
+ */
+export async function verifyInspectionVideoInR2(
+  bucket: R2BucketBinding | undefined,
+  orderId: string,
+  objectKey: string
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!isValidInspectionObjectKey(orderId, objectKey)) {
+    return {
+      ok: false,
+      reason:
+        "Invalid R2 object key. Inspection video keys must be generated for this order under inspections/<orderId>/.",
+    };
+  }
+
+  if (!bucket) {
+    return {
+      ok: false,
+      reason:
+        "R2 MEDIA binding is not attached, so the uploaded inspection video cannot be verified in private storage.",
+    };
+  }
+
+  const head = await bucket.head(objectKey);
+  if (!head || head.size <= 0) {
+    return {
+      ok: false,
+      reason: `Inspection video object "${objectKey}" was not found in private R2 bucket. Upload the file before marking video ready.`,
+    };
+  }
+
+  return { ok: true };
 }
 
 /**

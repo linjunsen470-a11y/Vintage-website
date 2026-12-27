@@ -11,7 +11,10 @@ import { BaleCard } from "@/components/site/bale-card";
 import { SiteFooter } from "@/components/site/site-footer";
 import { SiteHeader } from "@/components/site/site-header";
 import { UnboxingWall } from "@/components/site/unboxing-wall";
-import { INITIAL_BALE_CATALOG } from "@/lib/catalog";
+import { listProducts } from "@/db";
+import { calculateDdpPricing, formatUsd } from "@/lib/catalog";
+
+export const dynamic = "force-dynamic";
 
 const FACTORY_SPECS = [
   {
@@ -88,8 +91,16 @@ const TRIAL_TO_BULK_STEPS = [
   },
 ];
 
-export default function HomePage() {
-  const featuredBales = INITIAL_BALE_CATALOG.filter((bale) => bale.featured);
+export default async function HomePage() {
+  const { items: activeBales } = await listProducts();
+  const featuredBales = activeBales.filter((bale) => bale.featured);
+  const lowestSeaPerPiece = activeBales.reduce((min, bale) => {
+    const sea = calculateDdpPricing(bale, "sea_truck_ddp", "US", 1);
+    return Math.min(min, sea.landedPerPieceAvgUsd);
+  }, Number.POSITIVE_INFINITY);
+  const lowestSeaDisplay = Number.isFinite(lowestSeaPerPiece)
+    ? `${formatUsd(lowestSeaPerPiece, 2)}+/pc`
+    : "$6.83+/pc";
 
   return (
     <div className="flex min-h-dvh flex-col bg-paper text-ink">
@@ -103,7 +114,7 @@ export default function HomePage() {
               <div className="flex flex-wrap items-center gap-3">
                 <span className="stamp-seal">Baiyun Floor · Direct Export</span>
                 <span className="font-measurement text-xs text-ink-muted">
-                  12 Active Hoodie &amp; Trouser Bale SKUs
+                  {activeBales.length} Active Hoodie &amp; Trouser Bale SKUs
                 </span>
               </div>
 
@@ -144,7 +155,7 @@ export default function HomePage() {
                 <div>
                   <dt className="text-xs text-ink-muted">Sea-Truck DDP</dt>
                   <dd className="mt-1 font-measurement text-base font-semibold text-ink">
-                    $6.83+/pc
+                    {lowestSeaDisplay}
                   </dd>
                 </div>
                 <div>
@@ -260,7 +271,7 @@ export default function HomePage() {
                 href="/bales"
                 className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-[2px] border border-ink bg-paper-ledger px-5 py-2.5 text-sm font-medium text-ink transition-colors hover:border-forest hover:bg-forest hover:text-paper"
               >
-                View all 12 bales
+                View all {activeBales.length} bales
               </Link>
             </div>
 

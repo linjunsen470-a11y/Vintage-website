@@ -13,14 +13,13 @@ import {
   Scale,
 } from "lucide-react";
 import {
-  INITIAL_BALE_CATALOG,
   UNBOXING_EVIDENCE_CLIPS,
   calculateDdpPricing,
   formatUsd,
-  getBaleBySlug,
   getTierLabel,
   type BaleProduct,
 } from "@/lib/catalog";
+import { getProductBySlug, listProducts } from "@/db";
 import { SiteHeader } from "@/components/site/site-header";
 import { SiteFooter } from "@/components/site/site-footer";
 import { Badge } from "@/components/ui/badge";
@@ -28,21 +27,17 @@ import { BaleGallery } from "@/components/bale/bale-gallery";
 import { SizeDistributionCard } from "@/components/bale/size-distribution-card";
 import { DdpCheckoutPanel } from "@/components/bale/ddp-checkout-panel";
 
+export const dynamic = "force-dynamic";
+
 interface BaleDetailPageProps {
   params: Promise<{ slug: string }>;
-}
-
-export function generateStaticParams() {
-  return INITIAL_BALE_CATALOG.map((bale) => ({
-    slug: bale.slug,
-  }));
 }
 
 export async function generateMetadata({
   params,
 }: BaleDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const product = getBaleBySlug(slug);
+  const { item: product } = await getProductBySlug(slug);
 
   if (!product) {
     return {
@@ -64,11 +59,14 @@ export async function generateMetadata({
   };
 }
 
-function getRelatedBales(current: BaleProduct): BaleProduct[] {
-  const sameCategory = INITIAL_BALE_CATALOG.filter(
+function getRelatedBales(
+  current: BaleProduct,
+  allActive: BaleProduct[]
+): BaleProduct[] {
+  const sameCategory = allActive.filter(
     (item) => item.slug !== current.slug && item.category === current.category
   );
-  const others = INITIAL_BALE_CATALOG.filter(
+  const others = allActive.filter(
     (item) => item.slug !== current.slug && item.category !== current.category
   );
   return [...sameCategory, ...others].slice(0, 3);
@@ -76,7 +74,10 @@ function getRelatedBales(current: BaleProduct): BaleProduct[] {
 
 export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
   const { slug } = await params;
-  const product = getBaleBySlug(slug);
+  const [{ item: product }, { items: activeProducts }] = await Promise.all([
+    getProductBySlug(slug),
+    listProducts(),
+  ]);
 
   if (!product) {
     notFound();
@@ -85,7 +86,7 @@ export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
   const matchingClip = UNBOXING_EVIDENCE_CLIPS.find(
     (clip) => clip.id === product.unboxingClipId
   );
-  const relatedBales = getRelatedBales(product);
+  const relatedBales = getRelatedBales(product, activeProducts);
   const airUs = calculateDdpPricing(product, "air_ddp", "US", 1);
   const seaUs = calculateDdpPricing(product, "sea_truck_ddp", "US", 1);
 
@@ -121,9 +122,13 @@ export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
             <Badge variant="ink">{product.skuCode}</Badge>
             <Badge variant="forest">{getTierLabel(product.tier)}</Badge>
             <Badge variant="default">{product.grade}</Badge>
-            <span className="font-measurement text-xs text-ink-muted">
-              {product.stockCount} bales staged in Guangzhou
-            </span>
+            {product.stockCount > 0 ? (
+              <span className="font-measurement text-xs text-ink-muted">
+                {product.stockCount} bales staged in Guangzhou
+              </span>
+            ) : (
+              <Badge variant="stamp">Sold Out · Restocking</Badge>
+            )}
           </div>
 
           <h1 className="mt-3 font-serif text-3xl font-medium tracking-tight text-ink sm:text-4xl">
@@ -351,7 +356,7 @@ export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
               href="/bales"
               className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium text-forest underline underline-offset-4 hover:text-forest-hover"
             >
-              <span>Browse all 12 bales</span>
+              <span>Browse all {activeProducts.length} bales</span>
               <ArrowUpRight className="size-4" aria-hidden="true" />
             </Link>
           </div>

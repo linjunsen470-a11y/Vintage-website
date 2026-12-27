@@ -301,12 +301,20 @@ export class OceanpaymentProvider implements PaymentProvider {
     // Oceanpayment payment_status: "1" = success, "0" = failed, "-1" = pending review
     const paymentStatus = fields.payment_status || "";
     const paid = paymentStatus === "1";
+    const parsedAmount = fields.order_amount
+      ? Number(fields.order_amount)
+      : undefined;
 
     return {
       valid: true,
       provider: "oceanpayment",
       orderNumber,
       paymentReference: fields.payment_id || `OP-${orderNumber}`,
+      amountUsd:
+        parsedAmount !== undefined && Number.isFinite(parsedAmount)
+          ? parsedAmount
+          : undefined,
+      currency: fields.order_currency?.trim().toUpperCase() || undefined,
       paid,
       statusCode: paymentStatus,
     };

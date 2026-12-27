@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  DomainError,
   listBulkInquiries,
   updateBulkInquiryStatus,
   type BulkInquiryStatus,
@@ -25,6 +26,12 @@ export async function GET(request: Request) {
       { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:
@@ -75,6 +82,12 @@ export async function PATCH(request: Request) {
       { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:

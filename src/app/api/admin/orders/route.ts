@@ -1,9 +1,12 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import {
+  DomainError,
   attachInspectionVideo,
   getCfEnv,
   listOrdersWithApprovals,
   markOrderPaid,
+  releaseExpiredPendingOrders,
   updateOrderStatus,
 } from "@/db";
 import type { OrderStatus } from "@/lib/api-types";
@@ -29,6 +32,7 @@ interface AdminOrderPatchBody {
   pieceCountVerified?: number | null;
   videoNotes?: string | null;
   notifyBuyer?: boolean;
+  replaceApprovedVideo?: boolean;
 }
 
 export async function GET(request: Request) {
@@ -36,12 +40,19 @@ export async function GET(request: Request) {
   if (!auth.ok) return auth.response;
 
   try {
+    await releaseExpiredPendingOrders();
     const { items, storageMode } = await listOrdersWithApprovals();
     return NextResponse.json(
       { items, storageMode, operator: auth.identity },
       { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:
@@ -78,7 +89,7 @@ export async function PATCH(request: Request) {
 
   try {
     if (action === "mark_paid") {
-      const { order, storageMode } = await markOrderPaid({
+      const { order, alreadyPaid, storageMode } = await markOrderPaid({
         orderId,
         paymentReference: body.paymentReference,
       });
@@ -86,7 +97,7 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: "Order not found." }, { status: 404 });
       }
       return NextResponse.json(
-        { order, storageMode, emailSent: false },
+        { order, alreadyPaid, storageMode, emailSent: false },
         { status: 200, headers: { "Cache-Control": "private, no-store" } }
       );
     }
@@ -105,13 +116,22 @@ export async function PATCH(request: Request) {
       if (!order) {
         return NextResponse.json({ error: "Order not found." }, { status: 404 });
       }
+      if (body.status === "cancelled") {
+        try {
+          revalidatePath("/");
+          revalidatePath("/bales");
+          revalidatePath(`/bales/${order.productSlug}`);
+        } catch {
+          // Safe no-op outside Next.js cache context
+        }
+      }
       return NextResponse.json(
         { order, storageMode, emailSent: false },
         { status: 200, headers: { "Cache-Control": "private, no-store" } }
       );
     }
 
-    // Default: attach uploaded R2 inspection video & lot bench metrics
+    // Default: attach verified R2 inspection video or save draft bench notes
     const scaleWeight =
       body.lotScaleWeightKg === null || body.lotScaleWeightKg === undefined
         ? undefined
@@ -140,12 +160,19 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const { order, storageMode } = await attachInspectionVideo({
+    const {
+      order,
+      videoReady,
+      shouldNotifyReady,
+      replacedApprovedRecord,
+      storageMode,
+    } = await attachInspectionVideo({
       orderId,
       r2ObjectKey: body.r2ObjectKey,
       lotScaleWeightKg: scaleWeight,
       pieceCountVerified: pieceCount,
       videoNotes: body.videoNotes,
+      replaceApprovedVideo: Boolean(body.replaceApprovedVideo),
     });
 
     if (!order) {
@@ -154,7 +181,12 @@ export async function PATCH(request: Request) {
 
     let emailSent = false;
     let emailReason: string | undefined;
-    if (body.notifyBuyer !== false && order.approval) {
+    if (
+      body.notifyBuyer !== false &&
+      shouldNotifyReady &&
+      order.status === "video_ready" &&
+      order.approval?.r2ObjectKey
+    ) {
       const env = await getCfEnv();
       const baseUrl = env.NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "");
       const approvalUrl = `${baseUrl}/approve/${encodeURIComponent(
@@ -177,10 +209,23 @@ export async function PATCH(request: Request) {
     }
 
     return NextResponse.json(
-      { order, storageMode, emailSent, emailReason },
+      {
+        order,
+        videoReady,
+        replacedApprovedRecord,
+        storageMode,
+        emailSent,
+        emailReason,
+      },
       { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:

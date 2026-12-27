@@ -1,10 +1,16 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import {
+  DomainError,
   createOrderWithApproval,
+  generateApprovalToken,
+  generateOrderNumber,
   getCfEnv,
   getProductBySlug,
+  releaseExpiredPendingOrders,
 } from "@/db";
 import type {
+  CheckoutConflictBody,
   CheckoutRequestBody,
   CheckoutResponseBody,
 } from "@/lib/api-types";
@@ -52,6 +58,10 @@ export async function POST(request: Request) {
   const companyName = body.companyName?.trim() || undefined;
   const shippingAddress = body.shippingAddress?.trim() ?? "";
   const notes = body.notes?.trim() || undefined;
+  const expectedTotalUsd =
+    body.expectedTotalUsd !== undefined
+      ? Number(body.expectedTotalUsd)
+      : undefined;
 
   if (!productSlug) {
     return NextResponse.json(
@@ -74,6 +84,15 @@ export async function POST(request: Request) {
   if (!VALID_REGIONS.has(destinationRegion)) {
     return NextResponse.json(
       { error: 'destinationRegion must be "US", "EU", or "UK".' },
+      { status: 400 }
+    );
+  }
+  if (
+    expectedTotalUsd !== undefined &&
+    (!Number.isFinite(expectedTotalUsd) || expectedTotalUsd <= 0)
+  ) {
+    return NextResponse.json(
+      { error: "expectedTotalUsd must be a positive number when provided." },
       { status: 400 }
     );
   }
@@ -106,12 +125,40 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { item: product } = await getProductBySlug(productSlug);
-    if (!product) {
+    const env = await getCfEnv();
+    const provider = getPaymentProvider(env);
+    if (!provider) {
+      return NextResponse.json(
+        {
+          error:
+            "Online checkout is unavailable because no payment provider is configured for this environment.",
+        },
+        { status: 503 }
+      );
+    }
+
+    const { item: lookup } = await getProductBySlug(productSlug, {
+      includeInactive: true,
+    });
+    if (!lookup) {
       return NextResponse.json(
         { error: `Bale SKU "${productSlug}" was not found.` },
         { status: 404 }
       );
+    }
+
+    // Release expired unpaid reservations for this SKU before verifying available stock
+    await releaseExpiredPendingOrders({ productId: lookup.id });
+
+    const { item: product } = await getProductBySlug(productSlug, {
+      includeInactive: true,
+    });
+    if (!product || product.active === false) {
+      const conflict: CheckoutConflictBody = {
+        error: `Bale SKU "${productSlug}" is currently paused and unavailable for checkout.`,
+        code: "PRODUCT_INACTIVE",
+      };
+      return NextResponse.json(conflict, { status: 409 });
     }
 
     // Authoritative server-side DDP total calculation — never trust client totals
@@ -122,35 +169,43 @@ export async function POST(request: Request) {
       quantity
     );
 
-    const env = await getCfEnv();
-    const provider = getPaymentProvider(env);
+    if (
+      expectedTotalUsd !== undefined &&
+      Math.abs(expectedTotalUsd - pricing.subtotalUsd) > 0.005
+    ) {
+      const conflict: CheckoutConflictBody = {
+        error: `DDP pricing for ${product.skuCode} has updated from $${expectedTotalUsd.toFixed(0)} to $${pricing.subtotalUsd.toFixed(0)}. Review the refreshed quote and submit again to confirm.`,
+        code: "PRICE_CHANGED",
+        expectedTotalUsd,
+        currentTotalUsd: pricing.subtotalUsd,
+        updatedProduct: product,
+      };
+      return NextResponse.json(conflict, { status: 409 });
+    }
+
+    if (product.stockCount < quantity) {
+      const conflict: CheckoutConflictBody = {
+        error:
+          product.stockCount === 0
+            ? `${product.skuCode} is currently sold out.`
+            : `Only ${product.stockCount} bale(s) remain in stock for ${product.skuCode}.`,
+        code: "INSUFFICIENT_STOCK",
+        availableStock: product.stockCount,
+        updatedProduct: product,
+      };
+      return NextResponse.json(conflict, { status: 409 });
+    }
+
     const requestOrigin = new URL(request.url).origin;
     const siteUrl = env.NEXT_PUBLIC_SITE_URL || requestOrigin;
 
-    const { order, storageMode } = await createOrderWithApproval({
-      product,
-      quantity: pricing.quantity,
-      weightKg: pricing.totalWeightKg,
-      shippingMethod,
-      destinationRegion,
-      totalUsd: pricing.subtotalUsd,
-      buyerName,
-      buyerEmail,
-      buyerWhatsapp,
-      companyName,
-      shippingAddress,
-      notes,
-      paymentProvider: provider.name,
-      status: "pending_payment",
-    });
-
-    const approvalToken = order.approval?.token ?? "";
-    const approvalPath = `/approve/${encodeURIComponent(approvalToken)}`;
-    const approvalUrl = `${siteUrl.replace(/\/+$/, "")}${approvalPath}`;
+    const orderId = `ord-${crypto.randomUUID()}`;
+    const orderNumber = generateOrderNumber();
+    const approvalToken = generateApprovalToken();
 
     const session = await provider.createCheckoutSession({
-      orderId: order.id,
-      orderNumber: order.orderNumber,
+      orderId,
+      orderNumber,
       amountUsd: pricing.subtotalUsd,
       currency: "USD",
       productSku: product.skuCode,
@@ -165,6 +220,40 @@ export async function POST(request: Request) {
       siteUrl,
     });
 
+    // Atomically create order + video_approval and reserve stock in one D1 batch
+    const { order, storageMode } = await createOrderWithApproval({
+      orderId,
+      orderNumber,
+      approvalToken,
+      product,
+      quantity: pricing.quantity,
+      weightKg: pricing.totalWeightKg,
+      shippingMethod,
+      destinationRegion,
+      totalUsd: pricing.subtotalUsd,
+      buyerName,
+      buyerEmail,
+      buyerWhatsapp,
+      companyName,
+      shippingAddress,
+      notes,
+      paymentProvider: provider.name,
+      paymentReference: session.paymentReference,
+      status: session.initialStatus,
+    });
+
+    try {
+      revalidatePath("/");
+      revalidatePath("/bales");
+      revalidatePath(`/bales/${product.slug}`);
+    } catch {
+      // Safe no-op outside Next.js request cache context
+    }
+
+    const approvalPath = `/approve/${encodeURIComponent(approvalToken)}`;
+    const approvalUrl = `${siteUrl.replace(/\/+$/, "")}${approvalPath}`;
+
+    // Notify buyer only after atomic persistence succeeds
     const emailResult = await sendOrderConfirmationEmail({
       orderNumber: order.orderNumber,
       buyerName,
@@ -183,7 +272,7 @@ export async function POST(request: Request) {
     const responseBody: CheckoutResponseBody = {
       orderId: order.id,
       orderNumber: order.orderNumber,
-      status: session.initialStatus,
+      status: order.status,
       provider: session.provider,
       amountUsd: pricing.subtotalUsd,
       approvalToken,
@@ -195,6 +284,16 @@ export async function POST(request: Request) {
 
     return NextResponse.json(responseBody, { status: 201 });
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          ...(err.details ?? {}),
+        },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:

@@ -122,6 +122,7 @@ interface OrderEditorState {
   pieceCountVerified: string;
   videoNotes: string;
   notifyBuyer: boolean;
+  replaceApprovedVideo: boolean;
   uploading: boolean;
   progressPct: number;
   message: string | null;
@@ -133,6 +134,7 @@ interface ProductDraft {
   exFactoryUsd: string;
   airDdpUsd: string;
   seaDdpUsd: string;
+  active: boolean;
   saving: boolean;
   saved: boolean;
   error: string | null;
@@ -172,6 +174,7 @@ export function AdminConsoleClient({
             : "",
         videoNotes: o.approval?.videoNotes ?? "",
         notifyBuyer: true,
+        replaceApprovedVideo: false,
         uploading: false,
         progressPct: 0,
         message: null,
@@ -191,6 +194,7 @@ export function AdminConsoleClient({
         exFactoryUsd: String(p.exFactoryUsd),
         airDdpUsd: String(p.airDdpUsd),
         seaDdpUsd: String(p.seaDdpUsd),
+        active: p.active !== false,
         saving: false,
         saved: false,
         error: null,
@@ -217,6 +221,7 @@ export function AdminConsoleClient({
         pieceCountVerified: "",
         videoNotes: "",
         notifyBuyer: true,
+        replaceApprovedVideo: false,
         uploading: false,
         progressPct: 0,
         message: null,
@@ -334,8 +339,19 @@ export function AdminConsoleClient({
     });
 
     try {
-      let uploadedKey: string | undefined =
-        order.approval?.r2ObjectKey ?? undefined;
+      const isApprovedLocked = Boolean(order.approval?.approvedAt);
+      if (isApprovedLocked && !form.replaceApprovedVideo) {
+        throw new Error(
+          "Inspection evidence is locked after buyer sign-off. Enable video replacement and upload a new file to issue a fresh approval request."
+        );
+      }
+      if (isApprovedLocked && !form.file) {
+        throw new Error(
+          "Select a new inspection video file before replacing an already-approved video."
+        );
+      }
+
+      let newlyUploadedKey: string | undefined;
       let r2Note = "";
 
       if (form.file) {
@@ -361,21 +377,21 @@ export function AdminConsoleClient({
           );
         }
 
-        if (presignData.configured && presignData.uploadUrl) {
-          await uploadFileDirectToR2(
-            presignData.uploadUrl,
-            form.file,
-            contentType,
-            (pct) => updateOrderForm(order.id, { progressPct: pct })
+        if (!presignData.configured || !presignData.uploadUrl) {
+          throw new Error(
+            presignData.message ??
+              "R2 S3 upload credentials are not configured, so the inspection video cannot be uploaded."
           );
-          uploadedKey = presignData.objectKey;
-          r2Note = `Uploaded directly to private R2 (${presignData.objectKey}). `;
-        } else {
-          r2Note =
-            (presignData.message ??
-              "R2 S3 upload credentials are not configured in local dev; ") +
-            " Bench metrics & notes saved without binary upload. ";
         }
+
+        await uploadFileDirectToR2(
+          presignData.uploadUrl,
+          form.file,
+          contentType,
+          (pct) => updateOrderForm(order.id, { progressPct: pct })
+        );
+        newlyUploadedKey = presignData.objectKey;
+        r2Note = `Uploaded directly to private R2 (${presignData.objectKey}). `;
       }
 
       const scaleWeightNum = form.lotScaleWeightKg.trim()
@@ -391,16 +407,19 @@ export function AdminConsoleClient({
         body: JSON.stringify({
           orderId: order.id,
           action: "attach_video",
-          r2ObjectKey: uploadedKey ?? null,
+          ...(newlyUploadedKey ? { r2ObjectKey: newlyUploadedKey } : {}),
           lotScaleWeightKg: scaleWeightNum,
           pieceCountVerified: pieceCountNum,
           videoNotes: form.videoNotes.trim() || null,
           notifyBuyer: form.notifyBuyer,
+          replaceApprovedVideo: isApprovedLocked && form.replaceApprovedVideo,
         }),
       });
 
       const patchData = (await patchRes.json()) as {
         order?: OrderWithApproval;
+        videoReady?: boolean;
+        replacedApprovedRecord?: boolean;
         emailSent?: boolean;
         emailReason?: string;
         error?: string;
@@ -418,15 +437,24 @@ export function AdminConsoleClient({
 
       const emailStatus = patchData.emailSent
         ? "Resend email sent to buyer."
-        : form.notifyBuyer
-          ? `Email skipped (${patchData.emailReason ?? "RESEND_API_KEY not set"}).`
-          : "Email notification skipped.";
+        : patchData.videoReady
+          ? form.notifyBuyer
+            ? `Email skipped (${patchData.emailReason ?? "no new ready notification needed"}).`
+            : "Email notification skipped."
+          : "Order remains awaiting R2 video; no ready email sent.";
+
+      const actionLabel = patchData.replacedApprovedRecord
+        ? "New approval token created (previous sign-off preserved)."
+        : patchData.videoReady
+          ? "Inspection video verified and ready."
+          : "Draft bench notes saved.";
 
       updateOrderForm(order.id, {
         file: null,
+        replaceApprovedVideo: false,
         uploading: false,
         progressPct: form.file ? 100 : 0,
-        message: `${r2Note}Approval record saved. ${emailStatus}`,
+        message: `${r2Note}${actionLabel} ${emailStatus}`,
         error: null,
       });
     } catch (err) {
@@ -472,6 +500,7 @@ export function AdminConsoleClient({
           exFactoryUsd: Number(draft.exFactoryUsd),
           airDdpUsd: Number(draft.airDdpUsd),
           seaDdpUsd: Number(draft.seaDdpUsd),
+          active: draft.active,
         }),
       });
       const data = (await res.json()) as {
@@ -493,6 +522,7 @@ export function AdminConsoleClient({
           exFactoryUsd: String(data.item!.exFactoryUsd),
           airDdpUsd: String(data.item!.airDdpUsd),
           seaDdpUsd: String(data.item!.seaDdpUsd),
+          active: data.item!.active !== false,
           saving: false,
           saved: true,
           error: null,
@@ -659,7 +689,11 @@ export function AdminConsoleClient({
               {integration.paymentProvider === "oceanpayment" &&
               integration.oceanpaymentConfigured
                 ? "Oceanpayment Live"
-                : "Mock Checkout Active"}
+                : integration.paymentProvider === "mock"
+                  ? integration.webhookEnabled
+                    ? "Mock · Webhook Test On"
+                    : "Mock · Webhook Closed"
+                  : "Unconfigured (Closed)"}
             </p>
           </div>
           <div className="border border-rule bg-paper px-3 py-2.5">
@@ -796,11 +830,25 @@ export function AdminConsoleClient({
                   pieceCountVerified: "",
                   videoNotes: "",
                   notifyBuyer: true,
+                  replaceApprovedVideo: false,
                   uploading: false,
                   progressPct: 0,
                   message: null,
                   error: null,
                 };
+                const isInspectionBlocked =
+                  order.status === "pending_payment" ||
+                  order.status === "cancelled" ||
+                  order.status === "shipped";
+                const isApprovedLocked = Boolean(order.approval?.approvedAt);
+                const fieldsDisabled =
+                  isInspectionBlocked ||
+                  (isApprovedLocked && !form.replaceApprovedVideo);
+                const canCancel =
+                  order.status === "pending_payment" ||
+                  order.status === "paid_awaiting_video" ||
+                  order.status === "video_ready" ||
+                  order.status === "approved_to_ship";
                 const token = order.approval?.token;
                 const approvalPath = token
                   ? `/approve/${encodeURIComponent(token)}`
@@ -855,6 +903,17 @@ export function AdminConsoleClient({
                             }
                           >
                             Mark Dispatched / Shipped
+                          </Button>
+                        ) : null}
+                        {canCancel ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleUpdateOrderStatus(order.id, "cancelled")
+                            }
+                          >
+                            Cancel &amp; Release Stock
                           </Button>
                         ) : null}
                       </div>
@@ -1030,6 +1089,38 @@ export function AdminConsoleClient({
                         ) : null}
 
                         <div className="mt-4 space-y-3.5">
+                          {isInspectionBlocked ? (
+                            <p className="border border-rule bg-paper px-3 py-2 text-xs text-ink-muted">
+                              {order.status === "pending_payment"
+                                ? "Mark payment settled before uploading inspection footage or moving this order to video_ready."
+                                : `Inspection edits are closed for "${order.status}" orders.`}
+                            </p>
+                          ) : null}
+
+                          {isApprovedLocked && order.status === "approved_to_ship" ? (
+                            <div className="border border-forest bg-forest-soft px-3 py-2.5 text-xs text-ink">
+                              <p className="font-medium text-forest">
+                                Signed inspection evidence is locked.
+                              </p>
+                              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-ink">
+                                <input
+                                  type="checkbox"
+                                  checked={form.replaceApprovedVideo}
+                                  onChange={(e) =>
+                                    updateOrderForm(order.id, {
+                                      replaceApprovedVideo: e.target.checked,
+                                      error: null,
+                                    })
+                                  }
+                                  className="h-4 w-4 accent-forest"
+                                />
+                                <span>
+                                  Replace approved video with a new upload (preserves old sign-off record and requires new buyer confirmation)
+                                </span>
+                              </label>
+                            </div>
+                          ) : null}
+
                           <div>
                             <label
                               htmlFor={`video-file-${order.id}`}
@@ -1041,6 +1132,7 @@ export function AdminConsoleClient({
                             <input
                               id={`video-file-${order.id}`}
                               type="file"
+                              disabled={fieldsDisabled}
                               accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
                               onChange={(e) => {
                                 const picked = e.target.files?.[0] ?? null;
@@ -1049,7 +1141,7 @@ export function AdminConsoleClient({
                                   error: null,
                                 });
                               }}
-                              className="mt-1.5 block w-full cursor-pointer rounded-[2px] border border-input bg-paper px-3 py-2 text-xs text-ink file:mr-3 file:rounded-[2px] file:border-0 file:bg-forest file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-paper"
+                              className="mt-1.5 block w-full cursor-pointer rounded-[2px] border border-input bg-paper px-3 py-2 text-xs text-ink disabled:cursor-not-allowed disabled:opacity-50 file:mr-3 file:rounded-[2px] file:border-0 file:bg-forest file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-paper"
                             />
                             {form.file ? (
                               <p className="mt-1 font-measurement text-[11px] text-ink-muted">
@@ -1073,6 +1165,7 @@ export function AdminConsoleClient({
                                 type="number"
                                 step="0.1"
                                 min="1"
+                                disabled={fieldsDisabled}
                                 value={form.lotScaleWeightKg}
                                 onChange={(e) =>
                                   updateOrderForm(order.id, {
@@ -1094,6 +1187,7 @@ export function AdminConsoleClient({
                                 type="number"
                                 step="1"
                                 min="1"
+                                disabled={fieldsDisabled}
                                 placeholder="e.g. 30"
                                 value={form.pieceCountVerified}
                                 onChange={(e) =>
@@ -1116,6 +1210,7 @@ export function AdminConsoleClient({
                             </label>
                             <Textarea
                               id={`video-notes-${order.id}`}
+                              disabled={fieldsDisabled}
                               value={form.videoNotes}
                               onChange={(e) =>
                                 updateOrderForm(order.id, {
@@ -1180,16 +1275,24 @@ export function AdminConsoleClient({
 
                           <Button
                             size="sm"
-                            disabled={form.uploading}
+                            disabled={
+                              form.uploading ||
+                              fieldsDisabled ||
+                              (isApprovedLocked && !form.file)
+                            }
                             onClick={() => handleUploadAndAttachVideo(order)}
                           >
                             <Upload className="size-3.5" aria-hidden="true" />
                             <span>
                               {form.uploading
                                 ? "Uploading & Saving..."
-                                : form.file
-                                  ? "Upload Video to R2 & Save Log"
-                                  : "Save Bench Log & Mark Video Ready"}
+                                : isApprovedLocked && form.replaceApprovedVideo
+                                  ? "Upload Replacement Video & Re-Open Sign-Off"
+                                  : form.file
+                                    ? "Upload Video to R2 & Mark Ready"
+                                    : order.approval?.r2ObjectKey
+                                      ? "Update Bench Log"
+                                      : "Save Draft Bench Notes"}
                             </span>
                           </Button>
                         </div>
@@ -1252,6 +1355,9 @@ export function AdminConsoleClient({
                     <th scope="col" className="px-3 py-3 font-measurement font-medium">
                       Avg $/pc (Sea)
                     </th>
+                    <th scope="col" className="px-3 py-3 font-measurement font-medium">
+                      Listing
+                    </th>
                     <th scope="col" className="px-4 py-3 font-measurement font-medium">
                       Action
                     </th>
@@ -1264,6 +1370,7 @@ export function AdminConsoleClient({
                       exFactoryUsd: String(product.exFactoryUsd),
                       airDdpUsd: String(product.airDdpUsd),
                       seaDdpUsd: String(product.seaDdpUsd),
+                      active: product.active !== false,
                       saving: false,
                       saved: false,
                       error: null,
@@ -1378,6 +1485,27 @@ export function AdminConsoleClient({
                         </td>
                         <td className="px-3 py-3 font-measurement text-xs text-ink">
                           {formatUsd(seaPerPiece, 2)}/pc
+                        </td>
+                        <td className="px-3 py-3">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-measurement text-xs text-ink">
+                            <input
+                              type="checkbox"
+                              aria-label={`Active listing for ${product.skuCode}`}
+                              checked={draft.active}
+                              onChange={(e) =>
+                                setProductDrafts((prev) => ({
+                                  ...prev,
+                                  [product.slug]: {
+                                    ...draft,
+                                    active: e.target.checked,
+                                    saved: false,
+                                  },
+                                }))
+                              }
+                              className="h-4 w-4 accent-forest"
+                            />
+                            <span>{draft.active ? "Active" : "Paused"}</span>
+                          </label>
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-col items-start gap-1">

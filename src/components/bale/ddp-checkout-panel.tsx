@@ -26,6 +26,7 @@ import {
   formatUsd,
 } from "@/lib/catalog";
 import type {
+  CheckoutConflictBody,
   CheckoutRequestBody,
   CheckoutResponseBody,
 } from "@/lib/api-types";
@@ -100,12 +101,30 @@ function validateField(name: RequiredFieldKey, value: string): string | null {
 }
 
 export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
+  const [productOverride, setProductOverride] =
+    React.useState<BaleProduct | null>(null);
+  const liveProduct =
+    productOverride && productOverride.slug === product.slug
+      ? productOverride
+      : product;
+
   const [shippingMethod, setShippingMethod] = React.useState<ShippingMethod>(
     product.tier === "standard" ? "sea_truck_ddp" : "air_ddp"
   );
   const [destinationRegion, setDestinationRegion] =
     React.useState<DestinationRegion>("US");
   const [quantity, setQuantity] = React.useState<number>(1);
+  const [priceUpdatedNotice, setPriceUpdatedNotice] = React.useState<
+    string | null
+  >(null);
+
+  const maxOrderableQuantity = Math.min(
+    10,
+    Math.max(1, liveProduct.stockCount)
+  );
+  const effectiveQuantity = Math.min(quantity, maxOrderableQuantity);
+  const isOutOfStock = liveProduct.stockCount <= 0;
+  const isPaused = liveProduct.active === false;
 
   const [values, setValues] = React.useState<FormValues>(INITIAL_VALUES);
   const [touched, setTouched] = React.useState<
@@ -125,27 +144,43 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
 
   const calc = React.useMemo(
     () =>
-      calculateDdpPricing(product, shippingMethod, destinationRegion, quantity),
-    [product, shippingMethod, destinationRegion, quantity]
+      calculateDdpPricing(
+        liveProduct,
+        shippingMethod,
+        destinationRegion,
+        effectiveQuantity
+      ),
+    [liveProduct, shippingMethod, destinationRegion, effectiveQuantity]
   );
 
   const airCalc = React.useMemo(
-    () => calculateDdpPricing(product, "air_ddp", destinationRegion, quantity),
-    [product, destinationRegion, quantity]
+    () =>
+      calculateDdpPricing(
+        liveProduct,
+        "air_ddp",
+        destinationRegion,
+        effectiveQuantity
+      ),
+    [liveProduct, destinationRegion, effectiveQuantity]
   );
 
   const seaCalc = React.useMemo(
     () =>
-      calculateDdpPricing(product, "sea_truck_ddp", destinationRegion, quantity),
-    [product, destinationRegion, quantity]
+      calculateDdpPricing(
+        liveProduct,
+        "sea_truck_ddp",
+        destinationRegion,
+        effectiveQuantity
+      ),
+    [liveProduct, destinationRegion, effectiveQuantity]
   );
 
   const bulkWhatsappUrl = React.useMemo(
     () =>
       buildWhatsAppUrl(
-        `Hi Realism Thrift Global export desk, I'm looking at ${product.skuCode} (${product.title}) and want to discuss a 200 kg+ bulk order or custom size ratio with trial bale credit.`
+        `Hi Realism Thrift Global export desk, I'm looking at ${liveProduct.skuCode} (${liveProduct.title}) and want to discuss a 200 kg+ bulk order or custom size ratio with trial bale credit.`
       ),
-    [product.skuCode, product.title]
+    [liveProduct.skuCode, liveProduct.title]
   );
 
   const handleFieldChange = (field: keyof FormValues, nextValue: string) => {
@@ -215,12 +250,14 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
 
     setSubmitting(true);
     setSubmitError(null);
+    setPriceUpdatedNotice(null);
 
     const payload: CheckoutRequestBody = {
-      productSlug: product.slug,
-      quantity,
+      productSlug: liveProduct.slug,
+      quantity: effectiveQuantity,
       shippingMethod,
       destinationRegion,
+      expectedTotalUsd: calc.subtotalUsd,
       buyerName: values.buyerName.trim(),
       buyerEmail: values.buyerEmail.trim(),
       buyerWhatsapp: values.buyerWhatsapp.trim(),
@@ -238,10 +275,31 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
 
       const data = (await response.json().catch(() => null)) as
         | CheckoutResponseBody
+        | CheckoutConflictBody
         | { error?: string; message?: string }
         | null;
 
       if (!response.ok || !data || !("orderNumber" in data)) {
+        if (data && "code" in data) {
+          if (data.code === "PRICE_CHANGED" && data.updatedProduct) {
+            setProductOverride(data.updatedProduct);
+            setPriceUpdatedNotice(data.error);
+            return;
+          }
+          if (data.code === "INSUFFICIENT_STOCK") {
+            if (data.updatedProduct) {
+              setProductOverride(data.updatedProduct);
+            } else if (typeof data.availableStock === "number") {
+              setProductOverride({
+                ...liveProduct,
+                stockCount: data.availableStock,
+              });
+            }
+          }
+          if (data.code === "PRODUCT_INACTIVE") {
+            setProductOverride({ ...liveProduct, active: false });
+          }
+        }
         const message =
           (data && "error" in data && data.error) ||
           (data && "message" in data && data.message) ||
@@ -250,6 +308,10 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
         return;
       }
 
+      setProductOverride({
+        ...liveProduct,
+        stockCount: Math.max(0, liveProduct.stockCount - effectiveQuantity),
+      });
       setConfirmation(data);
       requestAnimationFrame(() => {
         confirmationRef.current?.focus();
@@ -265,7 +327,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
 
   const confirmationWhatsappUrl = confirmation
     ? buildWhatsAppUrl(
-        `Hi Realism Thrift Global, I just reserved order ${confirmation.orderNumber} (${quantity}x ${product.skuCode} · ${shippingMethod === "air_ddp" ? "Air DDP" : "Sea-Truck DDP"} to ${destinationRegion}). Please send my bench inspection video to this WhatsApp when ready.`
+        `Hi Realism Thrift Global, I just reserved order ${confirmation.orderNumber} (${effectiveQuantity}x ${liveProduct.skuCode} · ${shippingMethod === "air_ddp" ? "Air DDP" : "Sea-Truck DDP"} to ${destinationRegion}). Please send my bench inspection video to this WhatsApp when ready.`
       )
     : "";
 
@@ -468,20 +530,30 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                 <button
                   type="button"
                   aria-label="Decrease bale quantity"
-                  disabled={quantity <= 1}
-                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  disabled={effectiveQuantity <= 1}
+                  onClick={() =>
+                    setQuantity(Math.max(1, effectiveQuantity - 1))
+                  }
                   className="inline-flex h-11 w-11 items-center justify-center border-r border-rule text-ink transition-colors hover:bg-paper disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                 >
                   <Minus className="size-4" aria-hidden="true" />
                 </button>
                 <span className="font-measurement text-sm font-semibold text-ink">
-                  {quantity}
+                  {effectiveQuantity}
                 </span>
                 <button
                   type="button"
                   aria-label="Increase bale quantity"
-                  disabled={quantity >= 10}
-                  onClick={() => setQuantity((q) => Math.min(10, q + 1))}
+                  disabled={
+                    isOutOfStock ||
+                    isPaused ||
+                    effectiveQuantity >= maxOrderableQuantity
+                  }
+                  onClick={() =>
+                    setQuantity(
+                      Math.min(maxOrderableQuantity, effectiveQuantity + 1)
+                    )
+                  }
                   className="inline-flex h-11 w-11 items-center justify-center border-l border-rule text-ink transition-colors hover:bg-paper disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                 >
                   <Plus className="size-4" aria-hidden="true" />
@@ -651,6 +723,31 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                   included in your DDP total.
                 </p>
               </div>
+
+              {priceUpdatedNotice ? (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="flex items-start gap-2 rounded-[2px] border border-forest bg-forest-soft px-3 py-2.5 text-xs text-forest"
+                >
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>{priceUpdatedNotice}</span>
+                </div>
+              ) : null}
+
+              {isPaused || isOutOfStock ? (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-[2px] border border-stamp bg-stamp-soft px-3 py-2.5 text-xs text-stamp"
+                >
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isPaused
+                      ? "This bale SKU is currently paused. Message our WhatsApp export desk for upcoming restock lots."
+                      : "This bale SKU is currently sold out. Message our WhatsApp export desk to reserve the next sorting floor pull."}
+                  </span>
+                </div>
+              ) : null}
 
               {submitError ? (
                 <div
@@ -876,12 +973,18 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                 <Button
                   type="submit"
                   size="lg"
-                  disabled={submitting}
+                  disabled={submitting || isOutOfStock || isPaused}
                   className="w-full font-medium"
                 >
-                  {submitting
-                    ? "Reserving lot..."
-                    : `Reserve & Pay ${formatUsd(calc.subtotalUsd)} (Mock Checkout)`}
+                  {isPaused
+                    ? "Bale Currently Paused"
+                    : isOutOfStock
+                      ? "Sold Out — Restocking"
+                      : submitting
+                        ? "Reserving lot..."
+                        : priceUpdatedNotice
+                          ? `Confirm Updated Total ${formatUsd(calc.subtotalUsd)}`
+                          : `Reserve & Pay ${formatUsd(calc.subtotalUsd)}`}
                 </Button>
 
                 <p className="flex items-start gap-2 text-[11px] leading-relaxed text-ink-muted">

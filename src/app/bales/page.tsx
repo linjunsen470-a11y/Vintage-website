@@ -3,7 +3,9 @@ import Link from "next/link";
 import { BaleCatalogClient } from "@/components/site/bale-catalog-client";
 import { SiteFooter } from "@/components/site/site-footer";
 import { SiteHeader } from "@/components/site/site-header";
-import { INITIAL_BALE_CATALOG } from "@/lib/catalog";
+import { listProducts } from "@/db";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Bale Catalog — 12 Hoodie & Trouser SKUs",
@@ -24,7 +26,10 @@ function firstParam(value?: string | string[]): string | undefined {
 }
 
 export default async function BalesPage({ searchParams }: BalesPageProps) {
-  const resolved = await searchParams;
+  const [resolved, { items: activeBales }] = await Promise.all([
+    searchParams,
+    listProducts(),
+  ]);
   const initialCategory = firstParam(resolved.category);
   const initialTier = firstParam(resolved.tier);
 
@@ -55,7 +60,7 @@ export default async function BalesPage({ searchParams }: BalesPageProps) {
                 <div className="px-4 py-3">
                   <dt className="text-ink-muted">Active SKUs</dt>
                   <dd className="mt-1 font-measurement text-base font-semibold text-ink">
-                    {INITIAL_BALE_CATALOG.length} bales
+                    {activeBales.length} bales
                   </dd>
                 </div>
                 <div className="px-4 py-3">
@@ -101,7 +106,7 @@ export default async function BalesPage({ searchParams }: BalesPageProps) {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <BaleCatalogClient
               key={`${initialCategory ?? "all"}-${initialTier ?? "all"}`}
-              bales={INITIAL_BALE_CATALOG}
+              bales={activeBales}
               initialCategory={initialCategory}
               initialTier={initialTier}
             />

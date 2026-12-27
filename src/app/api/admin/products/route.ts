@@ -1,5 +1,11 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
-import { listProducts, upsertProduct, type UpsertProductInput } from "@/db";
+import {
+  DomainError,
+  listProducts,
+  upsertProduct,
+  type UpsertProductInput,
+} from "@/db";
 import { requireAdminAccess } from "@/lib/auth/cf-access";
 
 export async function GET(request: Request) {
@@ -13,6 +19,12 @@ export async function GET(request: Request) {
       { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:
@@ -55,6 +67,13 @@ async function handleUpsert(request: Request, statusCode: 200 | 201) {
     );
   }
 
+  if (body.active !== undefined && typeof body.active !== "boolean") {
+    return NextResponse.json(
+      { error: "active must be a boolean." },
+      { status: 400 }
+    );
+  }
+
   for (const field of ["exFactoryUsd", "airDdpUsd", "seaDdpUsd"] as const) {
     const val = body[field];
     if (val !== undefined && (!Number.isFinite(val) || val <= 0)) {
@@ -71,11 +90,25 @@ async function handleUpsert(request: Request, statusCode: 200 | 201) {
       slug,
     });
 
+    try {
+      revalidatePath("/");
+      revalidatePath("/bales");
+      revalidatePath(`/bales/${slug}`);
+    } catch {
+      // Safe no-op outside Next.js cache context
+    }
+
     return NextResponse.json(
       { item, storageMode },
       { status: statusCode, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:

@@ -244,6 +244,20 @@ export function ApprovalPortalClient({
     data.orderStatus === "approved_to_ship" ||
     data.orderStatus === "shipped";
 
+  const canSignOff =
+    !isApproved &&
+    data.orderStatus === "video_ready" &&
+    Boolean(data.videoUrl);
+
+  const signOffBlockedReason =
+    data.orderStatus === "pending_payment"
+      ? "Payment has not settled yet. Pre-shipment sign-off unlocks after payment clears and bench inspection footage is uploaded."
+      : data.orderStatus === "cancelled"
+        ? "This order has been cancelled and can no longer be approved for dispatch."
+        : !data.videoUrl || data.orderStatus === "paid_awaiting_video"
+          ? "Waiting for our Guangzhou sorting floor to upload your private R2 inspection video before dispatch sign-off opens."
+          : null;
+
   const flagIssueUrl = buildWhatsAppUrl(
     `Hi Realism Thrift Global export desk, I am reviewing Pre-Shipment Certificate ${data.orderNumber} (${data.skuCode}, token ${token}) and want to flag a question before dispatch.`
   );
@@ -636,17 +650,32 @@ export function ApprovalPortalClient({
                   )}
                 </div>
 
+                {signOffBlockedReason ? (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-[2px] border border-rule-strong bg-paper-raised px-3 py-2.5 text-xs text-ink-muted"
+                  >
+                    <Clock
+                      className="mt-0.5 size-4 shrink-0 text-forest"
+                      aria-hidden="true"
+                    />
+                    <span>{signOffBlockedReason}</span>
+                  </div>
+                ) : null}
+
                 <Button
                   type="submit"
                   size="lg"
-                  disabled={submitting}
+                  disabled={submitting || !canSignOff}
                   className="w-full"
                 >
                   <ShieldCheck className="size-4" aria-hidden="true" />
                   <span>
                     {submitting
                       ? "Recording Dispatch Sign-Off..."
-                      : "Approve & Ship"}
+                      : canSignOff
+                        ? "Approve & Ship"
+                        : "Awaiting Verified Inspection Video"}
                   </span>
                 </Button>
               </form>

@@ -36,6 +36,8 @@ export interface PaymentWebhookVerificationResult {
   orderNumber?: string;
   orderId?: string;
   paymentReference?: string;
+  amountUsd?: number;
+  currency?: string;
   paid?: boolean;
   statusCode?: string;
   reason?: string;

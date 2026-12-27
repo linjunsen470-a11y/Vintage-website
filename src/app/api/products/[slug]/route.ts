@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getProductBySlug } from "@/db";
+import { DomainError, getProductBySlug } from "@/db";
 
 export async function GET(
   _request: Request,
@@ -28,11 +28,17 @@ export async function GET(
       {
         status: 200,
         headers: {
-          "Cache-Control": "public, max-age=30, stale-while-revalidate=60",
+          "Cache-Control": "no-store",
         },
       }
     );
   } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       {
         error:
