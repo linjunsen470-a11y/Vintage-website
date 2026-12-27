@@ -50,6 +50,28 @@ export default {
     }
     if (url.hostname !== "preview.realismthriftglobal.com")
       return new Response(null, { status: 404 });
+    if (p === "/api/test") {
+      if (
+        request.method !== "POST" ||
+        request.headers.get("origin") !== url.origin ||
+        request.headers.get("content-type") !== "application/json" ||
+        !request.headers.get("authorization")?.startsWith("Bearer ") ||
+        !/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(env.QUOTE_ORIGIN)
+      )
+        return new Response(null, { status: 403 });
+      const headers = new Headers();
+      for (const key of ["content-type", "authorization", "x-test-session"]) {
+        const value = request.headers.get(key);
+        if (value) headers.set(key, value);
+      }
+      const response = await fetch(env.QUOTE_ORIGIN + "/test", {
+        method: "POST",
+        headers,
+        body: request.body,
+        redirect: "error",
+      });
+      return reply(response.body, "application/json", response.status);
+    }
     if (!["GET", "HEAD"].includes(request.method))
       return new Response(null, { status: 405 });
     function reply(data, type, status = 200) {
@@ -101,7 +123,7 @@ export default {
         p.endsWith("js") ? "application/javascript" : "text/css",
       );
     if (
-      !/^\/(?:bales(?:\/[a-z0-9-]+)?|account(?:\/(?:login|register))?|cart|checkout|order|bulk|guide|approve\/demo-lot-260408)?\/?$/.test(
+      !/^\/(?:bales(?:\/[a-z0-9-]+)?|account(?:\/(?:login|register))?|test|cart|checkout|order|bulk|guide|approve\/demo-lot-260408)?\/?$/.test(
         p,
       )
     )

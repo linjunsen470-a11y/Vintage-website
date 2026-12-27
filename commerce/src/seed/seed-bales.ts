@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import {
+  dummyPaymentHandler,
   Channel,
   ChannelService,
   CountryService,
@@ -59,6 +60,9 @@ async function seed() {
 
   const { app } = await bootstrapWorker({
     ...config,
+    paymentOptions: process.env.VINTAGE_PREVIEW === "true"
+      ? { paymentMethodHandlers: [dummyPaymentHandler] }
+      : config.paymentOptions,
     dbConnectionOptions: {
       ...config.dbConnectionOptions,
       synchronize: allowSync,
@@ -477,10 +481,10 @@ async function seed() {
     }
   };
 
-  if (!isProd) {
+  if (!isProd || process.env.VINTAGE_PREVIEW === "true") {
     await ensurePaymentMethod({
       code: "dummy-payment",
-      name: "Test Payment (Local Dev Only)",
+      name: "Test Payment (Simulated)",
       description: "Simulated payment for local development and QA orders.",
       enabled: true,
       handlerCode: "dummy-payment-handler",
