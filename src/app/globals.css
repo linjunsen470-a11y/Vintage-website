@@ -1,2 +1,196 @@
 @import "tailwindcss" source("../");
 @import "tw-animate-css";
+
+/*
+ * Realism Thrift Global — Archival Vintage Editorial Design Tokens
+ * Unbleached cotton paper (#F6F4EE), charcoal ink (#1B1A18),
+ * vintage forest green (#1F3B2E), brick-red stamp (#B54836), 1px ledger rules.
+ */
+:root {
+  /* Core Brand Palette */
+  --paper: #f6f4ee;
+  --paper-raised: #efece3;
+  --paper-ledger: #faf9f5;
+  --ink: #1b1a18;
+  --ink-muted: #57534b;
+  --forest: #1f3b2e;
+  --forest-hover: #162c22;
+  --forest-soft: #e6ece8;
+  --stamp: #b54836;
+  --stamp-soft: #f6e7e3;
+  --rule: #d6d1c4;
+  --rule-strong: #1b1a18;
+
+  /* shadcn/ui semantic mapping */
+  --background: #f6f4ee;
+  --foreground: #1b1a18;
+  --card: #faf9f5;
+  --card-foreground: #1b1a18;
+  --popover: #faf9f5;
+  --popover-foreground: #1b1a18;
+  --primary: #1f3b2e;
+  --primary-foreground: #f6f4ee;
+  --secondary: #efece3;
+  --secondary-foreground: #1b1a18;
+  --muted: #efece3;
+  --muted-foreground: #57534b;
+  --accent: #e6ece8;
+  --accent-foreground: #1f3b2e;
+  --destructive: #b54836;
+  --destructive-foreground: #faf9f5;
+  --border: #d6d1c4;
+  --input: #b8b2a4;
+  --ring: #1f3b2e;
+  --radius: 0.125rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-paper: var(--paper);
+  --color-paper-raised: var(--paper-raised);
+  --color-paper-ledger: var(--paper-ledger);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-forest: var(--forest);
+  --color-forest-hover: var(--forest-hover);
+  --color-forest-soft: var(--forest-soft);
+  --color-stamp: var(--stamp);
+  --color-stamp-soft: var(--stamp-soft);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+
+  --font-serif: var(--font-newsreader), Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-dm-sans), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    background-color: var(--paper);
+    color: var(--ink);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    line-height: 1.55;
+    min-height: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-serif);
+    letter-spacing: -0.015em;
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--forest);
+    outline-offset: 2px;
+  }
+
+  /* Form controls: keep >= 16px on mobile to prevent iOS zoom */
+  input,
+  select,
+  textarea {
+    font: inherit;
+    font-size: max(1rem, 1em);
+  }
+
+  input:user-invalid,
+  select:user-invalid,
+  textarea:user-invalid {
+    border-color: var(--stamp);
+  }
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+  background-color: var(--paper-ledger);
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  padding: 0;
+  max-width: min(44rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+}
+
+dialog::backdrop {
+  background-color: rgba(27, 26, 24, 0.56);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Garment wash-label / export manifest utility helpers */
+.font-measurement {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stamp-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1px solid var(--stamp);
+  color: var(--stamp);
+  background-color: var(--stamp-soft);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0.3rem 0.5rem;
+  border-radius: 2px;
+}
+
+.ledger-table-wrapper {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

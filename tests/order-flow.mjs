@@ -1,0 +1,72 @@
+// Run against a local, bundled Wrangler dry-run. No cloud bindings or network egress.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve('wrangler'))('miniflare');
+const worker = new Miniflare(convertV4MiniflareOptions({
+  modules: true, modulesRoot: dirname(resolve(process.argv[2])), scriptPath: resolve(process.argv[2]), compatibilityDate: '2026-12-01',
+  compatibilityFlags: ['nodejs_compat'], outboundService: () => new Response(null, {status: 403}),
+  d1Databases: ['DB'], r2Buckets: ['MEDIA'],
+  bindings: { ALLOW_LOCAL_DEV_BYPASS: 'true', ALLOW_MOCK_PAYMENTS: 'true', PAYMENT_PROVIDER: 'mock' },
+}));
+async function request(path, status, body, method = body ? 'POST' : 'GET') {
+  const response = await worker.dispatchFetch('http://localhost/api/' + path, {
+    method, headers: {'content-type': 'application/json'}, body: JSON.stringify(body),
+  });
+  const result = await response.text();
+  assert.equal(response.status, status, path + ' ' + result.slice(0, 240));
+  return JSON.parse(result);
+}
+try {
+  const db = await worker.getD1Database('DB');
+  const media = await worker.getR2Bucket('MEDIA');
+  for (const file of ['0000_initial', 'seed']) {
+    const sql = readFileSync('drizzle/' + file + '.sql', 'utf8').replace(/^--.*$/gm, '');
+    for (const statement of sql.split(/;\s*\n/).filter(s => s.trim())) {
+      await db.prepare(statement.trim()).run();
+    }
+  }
+  const catalog = await request('products', 200);
+  assert.equal(catalog.count, 12);
+  const {slug, stockCount} = catalog.items[0];
+  const edit = (fields, status = 200) => request('admin/products', status, {slug,...fields}, 'PATCH');
+  await edit({stockCount: 1, expectedStockCount: stockCount});
+  const buyer = { productSlug: slug, buyerName: 'Test Buyer', buyerEmail: 'buyer@example.invalid',
+    buyerWhatsapp: '+12025550123', shippingAddress: 'Test address', shippingMethod: 'air_ddp', destinationRegion: 'US' };
+  const {orderId, approvalToken} = await request('checkout', 201, buyer);
+  assert.equal((await edit({airDdpUsd: 505})).item.stockCount, 0);
+  await edit({stockCount: 2, expectedStockCount: 1}, 409);
+  await request('checkout', 409, buyer);
+  const order = (fields, status = 200) => request('admin/orders', status, {orderId,...fields}, 'PATCH');
+  await order({action: 'mark_paid'});
+  const attach = async (name, pieces) => {
+    const key = 'inspections/' + orderId + '/' + name + '.mp4';
+    await media.put(key, 'local fixture ' + name);
+    return (await order({action:'attach_video', r2ObjectKey:key, pieceCountVerified:pieces})).order.approval.token;
+  };
+  const a = await attach('A', 30);
+  assert.equal(a, approvalToken);
+  const b = await attach('B', 25);
+  assert.notEqual(a,b);
+  await request('approvals/'+a, 409, {confirmed:true});
+  await request('media/inspection/'+a, 409);
+  const c = (await order({action:'attach_video', pieceCountVerified:24})).order.approval.token;
+  assert.notEqual(b,c);
+  await request('approvals/'+b, 409, {confirmed:true});
+  await request('approvals/'+c, 400, {confirmed:false});
+  assert.equal((await request('approvals/'+c, 200, {confirmed:true})).orderStatus,'approved_to_ship');
+  await order({action:'attach_video',pieceCountVerified:19},409);
+  await edit({stockCount:1, expectedStockCount:0});
+  const pending = await request('checkout',201,buyer);
+  await db.prepare("UPDATE orders SET created_at='2000-01-01' WHERE id=?").bind(pending.orderId).run();
+  for(let i=0;i<2;i++) assert.equal((await request('products',200)).items.find(p=>p.slug===slug).stockCount,1);
+  const inquiry = await request('bulk-inquiries',201,{contactName:'Test Buyer', email:buyer.buyerEmail,
+    whatsapp:buyer.buyerWhatsapp, businessName:'Fixture',destinationCountry:'US',targetWeightKg:550,priorTrialOrderNumber:'unverified'});
+  assert.equal(inquiry.estimatedCreditUsd,0);
+  console.log('PASS inventory, stale edits, evidence revisions, sign-off, expiry, credit');
+} finally {
+  await worker.dispose();
+}

@@ -1,0 +1,11 @@
+-- Realism Thrift Global — Local / Staging Demo Fixtures ONLY
+-- DO NOT run this file against production D1.
+-- Apply locally after 0000_initial.sql and seed.sql:
+--   wrangler d1 execute realism-thrift-db --local --file=./drizzle/seed.dev.sql
+
+-- Demo order & pre-shipment video approval token (demo-lot-260408)
+INSERT OR IGNORE INTO orders (id, order_number, product_id, product_slug, product_title, sku_code, quantity, weight_kg, shipping_method, destination_region, total_usd, buyer_name, buyer_email, buyer_whatsapp, company_name, shipping_address, notes, payment_provider, payment_reference, status, created_at, updated_at) VALUES ('ord-demo-260408', 'RTG-2026-0408', 'bale-hd-18a', 'heavyweight-90s-hoodies-trial-18kg', '90s Heavyweight Pullover Hoodies', 'RTG-HD-18A', 1, 18, 'air_ddp', 'US', 398, 'Maya Lin-Reyes', 'buyer@mercerarchive.example', '+1 917 555 0148', 'Mercer Archive Vintage LLC', '214 Wythe Ave, Unit 3B, Brooklyn, NY 11249, USA', 'Prefer earth tones, moss green, and washed charcoal L/XL bias.', 'mock', 'MOCK-TXN-260408', 'paid_awaiting_video', '2026-12-24T14:20:00.000Z', '2026-12-25T09:15:00.000Z');
+INSERT OR IGNORE INTO video_approvals (id, order_id, token, r2_object_key, video_poster_url, video_notes, lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip, approved_user_agent, created_at) VALUES ('appr-demo-260408', 'ord-demo-260408', 'demo-lot-260408', NULL, '/images/inspection-video-still.jpg', 'Bench #4 floor scale confirmed 18.2 kg gross. 30 heavyweight pullover hoodies counted: 28 clean Grade A, 2 subtle cuff sun-fade. Flat pit-to-pit verified across 5 random pulls (23.5 in to 26.5 in).', 18.2, 30, NULL, NULL, NULL, '2026-12-25T09:15:00.000Z');
+
+-- Sample 200 kg+ bulk inquiry
+INSERT OR IGNORE INTO bulk_inquiries (id, contact_name, email, whatsapp, business_name, destination_country, target_weight_kg, category_focus, shipping_preference, prior_trial_order_number, estimated_credit_usd, notes, status, created_at) VALUES ('inq-demo-260401', 'Jonas Richter', 'jonas@kreuzbergvintage.example', '+49 176 5550 1842', 'Kreuzberg Textile Archive GmbH', 'Germany (EU)', 350, 'mixed', 'sea_truck_ddp', 'RTG-2026-0408', 350, 'Looking for 200 kg 90s boxy hoodies + 150 kg wide-leg indigo denim & duck canvas trousers for spring drop.', 'new', '2026-12-25T16:40:00.000Z');
