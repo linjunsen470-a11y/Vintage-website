@@ -120,9 +120,9 @@ export function BulkInquiryForm() {
 
   const [values, setValues] = React.useState<FormValues>(INITIAL_VALUES);
   const [errors, setErrors] = React.useState<FieldErrors>({});
-  const [touched, setTouched] = React.useState<Partial<Record<FieldName, boolean>>>(
-    {}
-  );
+  const [touched, setTouched] = React.useState<
+    Partial<Record<FieldName, boolean>>
+  >({});
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [confirmation, setConfirmation] =
@@ -192,7 +192,7 @@ export function BulkInquiryForm() {
       const firstInvalidField = fieldsToValidate.find((f) => nextErrors[f]);
       if (firstInvalidField && formRef.current) {
         const el = formRef.current.querySelector<HTMLElement>(
-          `[name="${firstInvalidField}"]`
+          `[name="${firstInvalidField}"]`,
         );
         el?.focus();
       }
@@ -220,14 +220,15 @@ export function BulkInquiryForm() {
         body: JSON.stringify(payload),
       });
 
-      const data = (await response.json()) as Partial<BulkInquiryResponseBody> & {
-        error?: string;
-      };
+      const data =
+        (await response.json()) as Partial<BulkInquiryResponseBody> & {
+          error?: string;
+        };
 
       if (!response.ok || !data.id) {
         setSubmitError(
           data.error ||
-            "We could not record your bulk inquiry right now. Check your inputs or message our WhatsApp export desk directly."
+            "We could not record your bulk inquiry right now. Check your inputs or message our WhatsApp export desk directly.",
         );
         return;
       }
@@ -235,7 +236,7 @@ export function BulkInquiryForm() {
       setConfirmation(data as BulkInquiryResponseBody);
     } catch {
       setSubmitError(
-        "Network error while sending your quote request. Please try again or reach our Guangzhou export desk on WhatsApp."
+        "Network error while sending your quote request. Please try again or reach our Guangzhou export desk on WhatsApp.",
       );
     } finally {
       setIsSubmitting(false);
@@ -248,7 +249,7 @@ export function BulkInquiryForm() {
         values.priorTrialOrderNumber.trim()
           ? ` Prior trial order: ${values.priorTrialOrderNumber.trim()}.`
           : ""
-      }`
+      }`,
     );
 
     return (
@@ -270,7 +271,9 @@ export function BulkInquiryForm() {
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-ink-muted">
               Our Guangzhou floor team will message{" "}
-              <span className="font-measurement text-ink">{values.whatsapp}</span>{" "}
+              <span className="font-measurement text-ink">
+                {values.whatsapp}
+              </span>{" "}
               and email{" "}
               <span className="font-measurement text-ink">{values.email}</span>{" "}
               with current stock availability and a landed DDP schedule within 1
@@ -378,7 +381,10 @@ export function BulkInquiryForm() {
               htmlFor="bulk-contact-name"
               className="block text-sm font-medium text-ink"
             >
-              Full name <span aria-hidden="true" className="text-stamp">*</span>
+              Full name{" "}
+              <span aria-hidden="true" className="text-stamp">
+                *
+              </span>
             </label>
             <Input
               id="bulk-contact-name"
@@ -412,7 +418,9 @@ export function BulkInquiryForm() {
               className="block text-sm font-medium text-ink"
             >
               Shop or company name{" "}
-              <span aria-hidden="true" className="text-stamp">*</span>
+              <span aria-hidden="true" className="text-stamp">
+                *
+              </span>
             </label>
             <Input
               id="bulk-business-name"
@@ -424,7 +432,7 @@ export function BulkInquiryForm() {
               onChange={(e) => handleChange("businessName", e.target.value)}
               onBlur={() => handleBlur("businessName")}
               aria-invalid={Boolean(
-                touched.businessName && errors.businessName
+                touched.businessName && errors.businessName,
               )}
               aria-describedby={
                 errors.businessName ? "bulk-business-name-error" : undefined
@@ -450,7 +458,9 @@ export function BulkInquiryForm() {
               className="block text-sm font-medium text-ink"
             >
               Business email{" "}
-              <span aria-hidden="true" className="text-stamp">*</span>
+              <span aria-hidden="true" className="text-stamp">
+                *
+              </span>
             </label>
             <Input
               id="bulk-email"
@@ -483,7 +493,9 @@ export function BulkInquiryForm() {
               className="block text-sm font-medium text-ink"
             >
               WhatsApp number (required){" "}
-              <span aria-hidden="true" className="text-stamp">*</span>
+              <span aria-hidden="true" className="text-stamp">
+                *
+              </span>
             </label>
             <Input
               id="bulk-whatsapp"
@@ -524,7 +536,9 @@ export function BulkInquiryForm() {
               className="block text-sm font-medium text-ink"
             >
               Destination country{" "}
-              <span aria-hidden="true" className="text-stamp">*</span>
+              <span aria-hidden="true" className="text-stamp">
+                *
+              </span>
             </label>
             <Input
               id="bulk-destination"
@@ -539,12 +553,10 @@ export function BulkInquiryForm() {
               }
               onBlur={() => handleBlur("destinationCountry")}
               aria-invalid={Boolean(
-                touched.destinationCountry && errors.destinationCountry
+                touched.destinationCountry && errors.destinationCountry,
               )}
               aria-describedby={
-                errors.destinationCountry
-                  ? "bulk-destination-error"
-                  : undefined
+                errors.destinationCountry ? "bulk-destination-error" : undefined
               }
               className="mt-1.5"
               placeholder="United States, Germany, UK..."
@@ -570,7 +582,9 @@ export function BulkInquiryForm() {
               className="block text-sm font-medium text-ink"
             >
               Target weight in kg (min. 200 kg){" "}
-              <span aria-hidden="true" className="text-stamp">*</span>
+              <span aria-hidden="true" className="text-stamp">
+                *
+              </span>
             </label>
             <Input
               id="bulk-weight"
@@ -586,7 +600,7 @@ export function BulkInquiryForm() {
               onChange={(e) => handleChange("targetWeightKg", e.target.value)}
               onBlur={() => handleBlur("targetWeightKg")}
               aria-invalid={Boolean(
-                touched.targetWeightKg && errors.targetWeightKg
+                touched.targetWeightKg && errors.targetWeightKg,
               )}
               aria-describedby={
                 errors.targetWeightKg
@@ -612,7 +626,9 @@ export function BulkInquiryForm() {
         <fieldset className="border-t border-rule pt-5">
           <legend className="text-sm font-medium text-ink">
             Primary category focus{" "}
-            <span aria-hidden="true" className="text-stamp">*</span>
+            <span aria-hidden="true" className="text-stamp">
+              *
+            </span>
           </legend>
           <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
             {(
@@ -660,7 +676,9 @@ export function BulkInquiryForm() {
         <fieldset className="border-t border-rule pt-5">
           <legend className="text-sm font-medium text-ink">
             Preferred DDP shipping lane{" "}
-            <span aria-hidden="true" className="text-stamp">*</span>
+            <span aria-hidden="true" className="text-stamp">
+              *
+            </span>
           </legend>
           <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
             {(
@@ -731,8 +749,7 @@ export function BulkInquiryForm() {
           />
           <p id="bulk-prior-order-help" className="mt-1 text-xs text-ink-muted">
             If you previously purchased a 15–20 kg trial bale, enter the order
-            number to apply 100% of its bale value (up to $350) toward this
-            invoice.
+            number so our team can verify eligibility for up to $350 in credit.
           </p>
         </div>
 
@@ -755,7 +772,9 @@ export function BulkInquiryForm() {
 
         <div className="flex flex-col gap-3 border-t border-rule pt-5 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-ink-muted">
-            {preview ? "Please do not enter personal information." : "Our Guangzhou team replies within one business day. No payment is collected here."}
+            {preview
+              ? "Please do not enter personal information."
+              : "Our Guangzhou team replies within one business day. No payment is collected here."}
           </p>
           <Button
             type="submit"
@@ -763,7 +782,11 @@ export function BulkInquiryForm() {
             disabled={preview || isSubmitting}
             className="w-full sm:w-auto"
           >
-            {preview ? "Preview only — inquiries disabled" : isSubmitting ? "Submitting quote request..." : "Request 200 kg+ quote"}
+            {preview
+              ? "Preview only — inquiries disabled"
+              : isSubmitting
+                ? "Submitting quote request..."
+                : "Request 200 kg+ quote"}
           </Button>
         </div>
       </div>

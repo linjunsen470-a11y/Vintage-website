@@ -1,14 +1,14 @@
 # realismthriftglobal.com
 
-Factory-direct vintage hoodie and trouser bale storefront built on Next.js App Router, Tailwind CSS v4, shadcn-style editorial tokens, Drizzle ORM + Cloudflare D1, Cloudflare R2 private media with `aws4fetch` presigned uploads, Resend transactional email, Cloudflare Access, and a decoupled `PaymentProvider` abstraction (active Mock checkout + production-ready Oceanpayment integration scaffold).
+Factory-direct vintage hoodie and trouser bale storefront built on Next.js App Router, Tailwind CSS v4, shadcn-style editorial tokens, Drizzle ORM + Cloudflare D1, Cloudflare R2 private media with `aws4fetch` presigned uploads, Resend transactional email, Cloudflare Access, and a decoupled `PaymentProvider` abstraction (opt-in mock checkout and an Oceanpayment scaffold).
 
 ## Architecture Overview
 
 ### Storefront & Portals
-- `/` — Archival editorial landing page, factory trust bar, featured bale grid, flat-laid US/EU grading breakdown, unboxing video evidence wall, and trial-to-200 kg+ bulk credit pathway
-- `/bales` — Filterable catalog of 12 curated hoodie, trouser, and starter split bales (15–20 kg trial, 25 kg style, 45 kg standard) with live Sea-Truck vs Air DDP per-piece toggle
-- `/bales/[slug]` — Bale specification dossier with live Air DDP (8–12d) vs Sea-Truck DDP (20–35d) landed `$/pc` calculator, flat-laid US/EU sizing distribution, mandatory WhatsApp checkout, and 200 kg+ bulk upgrade strip
-- `/bulk` — 200 kg+ bulk wholesale tiers, illustrative trial credit subject to manual verification, and direct bulk inquiry form
+- `/` — Retail shop with a shoppable hero, selected bales, categories and a link to our wholesale sister site
+- `/bales` — Search, saved bales on this device, category and weight filters, delivery quotes and price sorting
+- `/bales/[slug]` — Gallery, region and shipping selection, quantity, checkout with mandatory WhatsApp, sizes and grading
+- `/bulk` — RealismThrift wholesale link and optional 200 kg+ inquiry form with manually verified trial credit
 - `/guide` — Measured US/EU flat-lay sizing tables (pit-to-pit & waist), grading rules, and Air vs Sea-Truck DDP customs guide
 - `/approve/[token]` — Exclusive anti-chargeback pre-shipment inspection video sign-off portal recording UTC timestamp, buyer IP, and User-Agent into D1 (`demo-lot-260408` available for preview)
 - `/admin` — Minimalist operations console protected by Cloudflare Zero Trust Access for stock/price edits, order inspection status, direct-to-R2 presigned video uploads, and bulk inquiries
@@ -68,3 +68,16 @@ Build with `NEXT_PUBLIC_READ_ONLY_PREVIEW=true NEXT_PUBLIC_SITE_URL=https://prev
 Use the bundled dry-run worker.js alongside deploy/preview.mjs as the main module, with static assets served first.
 Bind only PREVIEW_DB (isolated D1 initialized with 0000_initial.sql and seed.sql), ASSETS and the preview Worker self-reference.
 No live credentials, R2, admin, payments or write routes. Leave both opt-in flags off outside local tests.
+
+## Retail design and image sources
+
+The retail storefront and [RealismThrift Wholesale](https://realismthrift.com/) share a company. The owner authorized reuse of the company's public imagery and copy for this store. [Terms §6](https://realismthrift.com/terms-of-service) identifies Dongguan Huihe Realismthrift Trading Co., Ltd. as the rights holder. The short company history is adapted from [About us](https://realismthrift.com/about-us). Wholesale minimums and promotions do not apply to the retail catalog.
+
+| Local file under public/realism | Original | Use |
+| --- | --- | --- |
+| mark.webp | [RealismThrift mark](https://realismthrift.com/_next/static/media/logo-168.3lhnk49o6u3fa.webp) | Header, original WebP |
+| inspection.webp | [Clothing inspection](https://realismthrift.com/images/about/working-qc-clothes.webp) | Company story |
+| campus.webp | [Facility](https://realismthrift.com/images/hero-main.webp) | Company story |
+| denim.webp | [Garment stacks](https://realismthrift.com/images/clothes/assorted-jeans-sweatpants-lee-fila-stack.webp) | Trousers category, illustrative only |
+
+Photos are locally optimized WebP files. Product photography and SKU data come from the existing shop. External design references reviewed through Bright Data were [Rokit](https://www.rokit.co.uk/) for utility navigation, [Thrifted](https://www.thrifted.com/) for shopping-first calls to action, [Urban Industry](https://www.urbanindustry.co.uk/) for category navigation and [Beyond Retro](https://www.beyondretro.com/) for retail storytelling. No third-party photography, branding or copy was imported.

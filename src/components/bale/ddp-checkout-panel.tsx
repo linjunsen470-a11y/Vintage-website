@@ -12,7 +12,6 @@ import {
   Plus,
   ShieldCheck,
   Ship,
-  Ticket,
 } from "lucide-react";
 import type {
   BaleProduct,
@@ -30,7 +29,7 @@ import type {
   CheckoutRequestBody,
   CheckoutResponseBody,
 } from "@/lib/api-types";
-import { Badge } from "@/components/ui/badge";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -38,6 +37,8 @@ import { cn } from "@/lib/utils";
 
 export interface DdpCheckoutPanelProps {
   product: BaleProduct;
+  initialRegion: DestinationRegion;
+  initialShipping: ShippingMethod;
 }
 
 interface FormValues {
@@ -50,10 +51,7 @@ interface FormValues {
 }
 
 type RequiredFieldKey =
-  | "buyerName"
-  | "buyerEmail"
-  | "buyerWhatsapp"
-  | "shippingAddress";
+  "buyerName" | "buyerEmail" | "buyerWhatsapp" | "shippingAddress";
 
 type FieldErrors = Partial<Record<RequiredFieldKey, string>>;
 
@@ -100,7 +98,11 @@ function validateField(name: RequiredFieldKey, value: string): string | null {
   }
 }
 
-export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
+export function DdpCheckoutPanel({
+  product,
+  initialRegion,
+  initialShipping,
+}: DdpCheckoutPanelProps) {
   const preview = process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true";
   const [productOverride, setProductOverride] =
     React.useState<BaleProduct | null>(null);
@@ -109,11 +111,11 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
       ? productOverride
       : product;
 
-  const [shippingMethod, setShippingMethod] = React.useState<ShippingMethod>(
-    product.tier === "standard" ? "sea_truck_ddp" : "air_ddp"
-  );
+  const [shippingMethod, setShippingMethod] =
+    React.useState<ShippingMethod>(initialShipping);
   const [destinationRegion, setDestinationRegion] =
-    React.useState<DestinationRegion>("US");
+    React.useState<DestinationRegion>(initialRegion);
+  const [checkoutOpen, setCheckoutOpen] = React.useState(false);
   const [quantity, setQuantity] = React.useState<number>(1);
   const [priceUpdatedNotice, setPriceUpdatedNotice] = React.useState<
     string | null
@@ -121,7 +123,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
 
   const maxOrderableQuantity = Math.min(
     10,
-    Math.max(1, liveProduct.stockCount)
+    Math.max(1, liveProduct.stockCount),
   );
   const effectiveQuantity = Math.min(quantity, maxOrderableQuantity);
   const isOutOfStock = liveProduct.stockCount <= 0;
@@ -149,9 +151,9 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
         liveProduct,
         shippingMethod,
         destinationRegion,
-        effectiveQuantity
+        effectiveQuantity,
       ),
-    [liveProduct, shippingMethod, destinationRegion, effectiveQuantity]
+    [liveProduct, shippingMethod, destinationRegion, effectiveQuantity],
   );
 
   const airCalc = React.useMemo(
@@ -160,9 +162,9 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
         liveProduct,
         "air_ddp",
         destinationRegion,
-        effectiveQuantity
+        effectiveQuantity,
       ),
-    [liveProduct, destinationRegion, effectiveQuantity]
+    [liveProduct, destinationRegion, effectiveQuantity],
   );
 
   const seaCalc = React.useMemo(
@@ -171,17 +173,9 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
         liveProduct,
         "sea_truck_ddp",
         destinationRegion,
-        effectiveQuantity
+        effectiveQuantity,
       ),
-    [liveProduct, destinationRegion, effectiveQuantity]
-  );
-
-  const bulkWhatsappUrl = React.useMemo(
-    () =>
-      buildWhatsAppUrl(
-        `Hi Realism Thrift Global export desk, I'm looking at ${liveProduct.skuCode} (${liveProduct.title}) and want to discuss a 200 kg+ bulk order or custom size ratio with trial bale credit.`
-      ),
-    [liveProduct.skuCode, liveProduct.title]
+    [liveProduct, destinationRegion, effectiveQuantity],
   );
 
   const handleFieldChange = (field: keyof FormValues, nextValue: string) => {
@@ -240,7 +234,9 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
         shippingAddress: true,
       });
       setFieldErrors(nextErrors);
-      setSubmitError("Complete the highlighted fields before reserving this bale.");
+      setSubmitError(
+        "Complete the highlighted fields before reserving this bale.",
+      );
 
       if (nextErrors.buyerName) nameInputRef.current?.focus();
       else if (nextErrors.buyerEmail) emailInputRef.current?.focus();
@@ -319,7 +315,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
       });
     } catch {
       setSubmitError(
-        "Network error while contacting the checkout endpoint. Please retry or reserve directly on WhatsApp."
+        "Network error while contacting the checkout endpoint. Please retry or reserve directly on WhatsApp.",
       );
     } finally {
       setSubmitting(false);
@@ -328,65 +324,23 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
 
   const confirmationWhatsappUrl = confirmation
     ? buildWhatsAppUrl(
-        `Hi Realism Thrift Global, I just reserved order ${confirmation.orderNumber} (${effectiveQuantity}x ${liveProduct.skuCode} · ${shippingMethod === "air_ddp" ? "Air DDP" : "Sea-Truck DDP"} to ${destinationRegion}). Please send my bench inspection video to this WhatsApp when ready.`
+        `Hi Realism Thrift Global, I just reserved order ${confirmation.orderNumber} (${effectiveQuantity}x ${liveProduct.skuCode} · ${shippingMethod === "air_ddp" ? "Air DDP" : "Sea-Truck DDP"} to ${destinationRegion}). Please send my bench inspection video to this WhatsApp when ready.`,
       )
     : "";
 
   return (
     <div className="space-y-4">
-      <div className="rounded-[2px] border border-rule-strong bg-paper-ledger">
-        {/* Top Pricing & Landed Cost Ledger */}
-        <div className="border-b border-rule bg-paper-raised px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-measurement text-xs text-ink-muted">
-              Door-to-Door DDP Calculator
-            </span>
-            <Badge variant="forest">
-              <Ticket className="size-3" aria-hidden="true" />
-              <span>
-                {calc.trialCreditEligibleUsd ? `Up to ${formatUsd(calc.trialCreditEligibleUsd)} after verification` : "Wholesale rates at 200 kg+"}
-              </span>
-            </Badge>
-          </div>
-
-          {/* Prominent Landed Cost per Piece (Live Region) */}
-          <div aria-live="polite" className="mt-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <div>
-                <p className="text-xs text-ink-muted">
-                  Estimated landed cost per piece
-                </p>
-                <p className="font-measurement text-3xl font-semibold tracking-tight text-ink">
-                  {formatUsd(calc.landedPerPieceAvgUsd, 2)}
-                  <span className="text-sm font-normal text-ink-muted">
-                    {" "}
-                    / pc avg
-                  </span>
-                </p>
-              </div>
-              <div className="text-left sm:text-right">
-                <p className="text-xs text-ink-muted">Total DDP (duties paid)</p>
-                <p className="font-measurement text-xl font-semibold text-forest">
-                  {formatUsd(calc.subtotalUsd)}
-                </p>
-              </div>
-            </div>
-
-            <p className="mt-1.5 font-measurement text-xs text-ink-muted">
-              Range: {formatUsd(calc.landedPerPieceLowUsd, 2)}–
-              {formatUsd(calc.landedPerPieceHighUsd, 2)} / pc across{" "}
-              {calc.estimatedPiecesMin}–{calc.estimatedPiecesMax} pcs (
-              {calc.totalWeightKg} kg total)
-            </p>
-          </div>
+      <div>
+        <div className="total" aria-live="polite">
+          <strong>{formatUsd(calc.subtotalUsd)}</strong> USD · ≈{" "}
+          {formatUsd(calc.landedPerPieceAvgUsd, 2)} per piece
+          <p>Delivery and duties included · {calc.totalWeightKg} kg total</p>
         </div>
-
-        {/* Interactive DDP Controls */}
-        <div className="space-y-5 px-5 py-5">
+        <div className="space-y-4">
           {/* Shipping Method Radio Fieldset */}
           <fieldset className="space-y-2.5">
             <legend className="text-sm font-semibold text-ink">
-              1. Select DDP Freight Lane
+              Choose delivery
             </legend>
 
             <div className="grid gap-2.5">
@@ -397,7 +351,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                   "flex min-h-14 cursor-pointer items-start gap-3 rounded-[2px] border p-3.5 transition-colors",
                   shippingMethod === "air_ddp"
                     ? "border-forest bg-forest-soft/60"
-                    : "border-rule bg-paper-ledger hover:border-ink-muted"
+                    : "border-rule bg-paper-ledger hover:border-ink-muted",
                 )}
               >
                 <input
@@ -412,8 +366,11 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-sm font-medium text-ink">
-                      <Plane className="size-3.5 text-forest" aria-hidden="true" />
-                      <span>Air DDP Express</span>
+                      <Plane
+                        className="size-3.5 text-forest"
+                        aria-hidden="true"
+                      />
+                      <span>Air DDP</span>
                     </span>
                     <span className="font-measurement text-sm font-semibold text-ink">
                       {formatUsd(airCalc.subtotalUsd)}
@@ -433,7 +390,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                   "flex min-h-14 cursor-pointer items-start gap-3 rounded-[2px] border p-3.5 transition-colors",
                   shippingMethod === "sea_truck_ddp"
                     ? "border-forest bg-forest-soft/60"
-                    : "border-rule bg-paper-ledger hover:border-ink-muted"
+                    : "border-rule bg-paper-ledger hover:border-ink-muted",
                 )}
               >
                 <input
@@ -448,7 +405,10 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-sm font-medium text-ink">
-                      <Ship className="size-3.5 text-forest" aria-hidden="true" />
+                      <Ship
+                        className="size-3.5 text-forest"
+                        aria-hidden="true"
+                      />
                       <span>Sea-Truck DDP</span>
                     </span>
                     <span className="font-measurement text-sm font-semibold text-ink">
@@ -472,7 +432,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
             {/* Destination Region Radio Fieldset */}
             <fieldset className="space-y-2 sm:col-span-7">
               <legend className="text-xs font-semibold text-ink">
-                2. Destination Region
+                Ship to
               </legend>
               <div className="grid grid-cols-3 gap-1.5">
                 {REGIONS.map((reg) => {
@@ -486,7 +446,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                         "flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-[2px] border px-2 py-1.5 text-center transition-colors",
                         active
                           ? "border-forest bg-forest text-paper"
-                          : "border-rule bg-paper-raised text-ink hover:border-ink-muted"
+                          : "border-rule bg-paper-raised text-ink hover:border-ink-muted",
                       )}
                     >
                       <input
@@ -504,7 +464,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                       <span
                         className={cn(
                           "font-measurement text-[10px]",
-                          active ? "text-paper/85" : "text-ink-muted"
+                          active ? "text-paper/85" : "text-ink-muted",
                         )}
                       >
                         {adj === 0 ? "Base" : `+${formatUsd(adj)}`}
@@ -521,7 +481,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                 id="bale-qty-label"
                 className="block text-xs font-semibold text-ink"
               >
-                3. Bale Quantity
+                Bales
               </span>
               <div
                 role="group"
@@ -552,7 +512,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                   }
                   onClick={() =>
                     setQuantity(
-                      Math.min(maxOrderableQuantity, effectiveQuantity + 1)
+                      Math.min(maxOrderableQuantity, effectiveQuantity + 1),
                     )
                   }
                   className="inline-flex h-11 w-11 items-center justify-center border-l border-rule text-ink transition-colors hover:bg-paper disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
@@ -563,40 +523,26 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
             </div>
           </div>
 
-          {/* Cost Summary Ledger */}
-          <dl
-            aria-live="polite"
-            className="divide-y divide-rule rounded-[2px] border border-rule bg-paper px-3.5 py-1 text-xs"
-          >
-            <div className="flex items-center justify-between py-2">
-              <dt className="text-ink-muted">Transit &amp; clearance</dt>
-              <dd className="font-measurement text-right text-ink">
-                {calc.transitLabel}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between py-2">
-              <dt className="text-ink-muted">Shipment weight &amp; yield</dt>
-              <dd className="font-measurement text-right text-ink">
-                {calc.totalWeightKg} kg · {calc.estimatedPiecesMin}–
-                {calc.estimatedPiecesMax} pcs
-              </dd>
-            </div>
-            <div className="flex items-center justify-between py-2">
-              <dt className="text-ink-muted">Sea-Truck vs Air delta</dt>
-              <dd className="font-measurement text-right text-forest">
-                {shippingMethod === "sea_truck_ddp"
-                  ? `Saving ${formatUsd(calc.airSavingsWithSeaUsd)} vs Air`
-                  : `Sea-Truck saves ${formatUsd(calc.airSavingsWithSeaUsd)}`}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between py-2">
-              <dt className="text-ink-muted">200 kg+ bulk credit</dt>
-              <dd className="font-measurement text-right text-ink">
-                {calc.trialCreditEligibleUsd ? `Up to ${formatUsd(calc.trialCreditEligibleUsd)} after verification` : "Trial bales only"}
-              </dd>
-            </div>
-          </dl>
-
+          {!confirmation && (
+            <button
+              className="buy w-full justify-center"
+              type="button"
+              aria-expanded={checkoutOpen}
+              disabled={isPaused || isOutOfStock}
+              onClick={() => setCheckoutOpen(!checkoutOpen)}
+            >
+              {isPaused || isOutOfStock
+                ? "Unavailable"
+                : checkoutOpen
+                  ? "Hide delivery details"
+                  : `${preview ? "Preview checkout" : "Buy now"} · ${formatUsd(calc.subtotalUsd)}`}
+            </button>
+          )}
+          {preview && checkoutOpen && (
+            <p className="text-sm">
+              Read-only preview. Do not enter personal details.
+            </p>
+          )}
           {calc.totalWeightKg >= 200 ? (
             <div className="rounded-[2px] border border-forest bg-forest-soft px-3.5 py-2.5 text-xs text-forest">
               Your selection reaches{" "}
@@ -604,7 +550,10 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                 {calc.totalWeightKg} kg
               </span>{" "}
               — eligible for custom factory bulk pricing on{" "}
-              <Link href="/bulk" className="font-semibold underline underline-offset-2">
+              <Link
+                href="/bulk"
+                className="font-semibold underline underline-offset-2"
+              >
                 /bulk
               </Link>
               .
@@ -687,7 +636,10 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                   rel="noopener noreferrer"
                   className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[2px] border border-ink bg-paper-ledger px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-paper-raised"
                 >
-                  <MessageCircle className="size-4 text-forest" aria-hidden="true" />
+                  <MessageCircle
+                    className="size-4 text-forest"
+                    aria-hidden="true"
+                  />
                   <span>Confirm Order on WhatsApp</span>
                 </a>
 
@@ -705,6 +657,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
             </div>
           ) : (
             <form
+              hidden={!checkoutOpen}
               action="/api/checkout"
               method="POST"
               noValidate
@@ -712,330 +665,343 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
               onSubmit={handleSubmit}
               className="space-y-4 border-t border-rule pt-5"
             >
-              <div>
-                <h2
-                  id="checkout-form-heading"
-                  className="font-serif text-xl font-medium text-ink"
-                >
-                  Reserve Bale &amp; Inspection Video
-                </h2>
-                <p className="mt-1 text-xs text-ink-muted">
-                  Duties, export customs, and pre-shipment bench video are
-                  included in your DDP total.
-                </p>
-              </div>
-
-              {priceUpdatedNotice ? (
-                <div
-                  role="alert"
-                  aria-live="polite"
-                  className="flex items-start gap-2 rounded-[2px] border border-forest bg-forest-soft px-3 py-2.5 text-xs text-forest"
-                >
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <span>{priceUpdatedNotice}</span>
+              <fieldset disabled={preview} className="space-y-4">
+                <div>
+                  <h2
+                    id="checkout-form-heading"
+                    className="font-serif text-xl font-medium text-ink"
+                  >
+                    Delivery details
+                  </h2>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Duties, export customs, and pre-shipment bench video are
+                    included in your DDP total.
+                  </p>
                 </div>
-              ) : null}
 
-              {isPaused || isOutOfStock ? (
-                <div
-                  role="status"
-                  className="flex items-start gap-2 rounded-[2px] border border-stamp bg-stamp-soft px-3 py-2.5 text-xs text-stamp"
-                >
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {isPaused
-                      ? "This bale SKU is currently paused. Message our WhatsApp export desk for upcoming restock lots."
-                      : "This bale SKU is currently sold out. Message our WhatsApp export desk to reserve the next sorting floor pull."}
-                  </span>
-                </div>
-              ) : null}
-
-              {submitError ? (
-                <div
-                  role="alert"
-                  aria-live="polite"
-                  className="flex items-start gap-2 rounded-[2px] border border-stamp bg-stamp-soft px-3 py-2.5 text-xs text-stamp"
-                >
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <span>{submitError}</span>
-                </div>
-              ) : null}
-
-              {/* Full Name */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="buyer-name"
-                  className="block text-xs font-semibold text-ink"
-                >
-                  Full name <span className="text-stamp" aria-hidden="true">*</span>
-                </label>
-                <Input
-                  ref={nameInputRef}
-                  id="buyer-name"
-                  name="buyerName"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  enterKeyHint="next"
-                  placeholder="Alex Mercer"
-                  value={values.buyerName}
-                  onChange={(e) => handleFieldChange("buyerName", e.target.value)}
-                  onBlur={() => handleFieldBlur("buyerName")}
-                  aria-invalid={
-                    touched.buyerName && fieldErrors.buyerName ? "true" : "false"
-                  }
-                  aria-describedby={
-                    touched.buyerName && fieldErrors.buyerName
-                      ? "buyer-name-error"
-                      : undefined
-                  }
-                />
-                {touched.buyerName && fieldErrors.buyerName ? (
-                  <p id="buyer-name-error" className="text-xs text-stamp">
-                    {fieldErrors.buyerName}
-                  </p>
+                {priceUpdatedNotice ? (
+                  <div
+                    role="alert"
+                    aria-live="polite"
+                    className="flex items-start gap-2 rounded-[2px] border border-forest bg-forest-soft px-3 py-2.5 text-xs text-forest"
+                  >
+                    <AlertCircle
+                      className="mt-0.5 size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{priceUpdatedNotice}</span>
+                  </div>
                 ) : null}
-              </div>
 
-              {/* Email */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="buyer-email"
-                  className="block text-xs font-semibold text-ink"
-                >
-                  Email address <span className="text-stamp" aria-hidden="true">*</span>
-                </label>
-                <Input
-                  ref={emailInputRef}
-                  id="buyer-email"
-                  name="buyerEmail"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  enterKeyHint="next"
-                  placeholder="buyer@vintagearchive.co"
-                  value={values.buyerEmail}
-                  onChange={(e) => handleFieldChange("buyerEmail", e.target.value)}
-                  onBlur={() => handleFieldBlur("buyerEmail")}
-                  aria-invalid={
-                    touched.buyerEmail && fieldErrors.buyerEmail ? "true" : "false"
-                  }
-                  aria-describedby={
-                    touched.buyerEmail && fieldErrors.buyerEmail
-                      ? "buyer-email-error"
-                      : undefined
-                  }
-                />
-                {touched.buyerEmail && fieldErrors.buyerEmail ? (
-                  <p id="buyer-email-error" className="text-xs text-stamp">
-                    {fieldErrors.buyerEmail}
-                  </p>
+                {isPaused || isOutOfStock ? (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-[2px] border border-stamp bg-stamp-soft px-3 py-2.5 text-xs text-stamp"
+                  >
+                    <AlertCircle
+                      className="mt-0.5 size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {isPaused
+                        ? "This bale SKU is currently paused. Message our WhatsApp export desk for upcoming restock lots."
+                        : "This bale SKU is currently sold out. Message our WhatsApp export desk to reserve the next sorting floor pull."}
+                    </span>
+                  </div>
                 ) : null}
-              </div>
 
-              {/* WhatsApp (MANDATORY) */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="buyer-whatsapp"
-                  className="block text-xs font-semibold text-ink"
-                >
-                  WhatsApp number{" "}
-                  <span className="text-stamp" aria-hidden="true">*</span>
-                  <span className="ml-1.5 font-measurement text-[11px] font-normal text-forest">
-                    (Required for inspection video)
-                  </span>
-                </label>
-                <Input
-                  ref={whatsappInputRef}
-                  id="buyer-whatsapp"
-                  name="buyerWhatsapp"
-                  type="tel"
-                  inputMode="tel"
-                  required
-                  autoComplete="tel"
-                  enterKeyHint="next"
-                  placeholder="+1 917 555 0148"
-                  value={values.buyerWhatsapp}
-                  onChange={(e) =>
-                    handleFieldChange("buyerWhatsapp", e.target.value)
-                  }
-                  onBlur={() => handleFieldBlur("buyerWhatsapp")}
-                  aria-invalid={
-                    touched.buyerWhatsapp && fieldErrors.buyerWhatsapp
-                      ? "true"
-                      : "false"
-                  }
-                  aria-describedby={
-                    touched.buyerWhatsapp && fieldErrors.buyerWhatsapp
-                      ? "buyer-whatsapp-help buyer-whatsapp-error"
-                      : "buyer-whatsapp-help"
-                  }
-                />
-                <p id="buyer-whatsapp-help" className="text-xs text-ink-muted">
-                  Your uncut pre-shipment inspection video and floor-scale photo
-                  are sent directly to this WhatsApp number + email before
-                  dispatch.
-                </p>
-                {touched.buyerWhatsapp && fieldErrors.buyerWhatsapp ? (
-                  <p id="buyer-whatsapp-error" className="text-xs text-stamp">
-                    {fieldErrors.buyerWhatsapp}
-                  </p>
+                {submitError ? (
+                  <div
+                    role="alert"
+                    aria-live="polite"
+                    className="flex items-start gap-2 rounded-[2px] border border-stamp bg-stamp-soft px-3 py-2.5 text-xs text-stamp"
+                  >
+                    <AlertCircle
+                      className="mt-0.5 size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{submitError}</span>
+                  </div>
                 ) : null}
-              </div>
 
-              {/* Company / Shop Name (Optional) */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="company-name"
-                  className="block text-xs font-semibold text-ink"
-                >
-                  Shop or business name{" "}
-                  <span className="font-normal text-ink-muted">(Optional)</span>
-                </label>
-                <Input
-                  id="company-name"
-                  name="companyName"
-                  type="text"
-                  autoComplete="organization"
-                  enterKeyHint="next"
-                  placeholder="Mercer Street Vintage LLC"
-                  value={values.companyName}
-                  onChange={(e) =>
-                    handleFieldChange("companyName", e.target.value)
-                  }
-                />
-              </div>
-
-              {/* Shipping Address */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="shipping-address"
-                  className="block text-xs font-semibold text-ink"
-                >
-                  Door-to-door DDP delivery address{" "}
-                  <span className="text-stamp" aria-hidden="true">*</span>
-                </label>
-                <Textarea
-                  ref={addressInputRef}
-                  id="shipping-address"
-                  name="shippingAddress"
-                  required
-                  autoComplete="street-address"
-                  rows={3}
-                  placeholder="248 Wythe Ave, Unit 2B, Brooklyn, NY 11249, United States"
-                  value={values.shippingAddress}
-                  onChange={(e) =>
-                    handleFieldChange("shippingAddress", e.target.value)
-                  }
-                  onBlur={() => handleFieldBlur("shippingAddress")}
-                  aria-invalid={
-                    touched.shippingAddress && fieldErrors.shippingAddress
-                      ? "true"
-                      : "false"
-                  }
-                  aria-describedby={
-                    touched.shippingAddress && fieldErrors.shippingAddress
-                      ? "shipping-address-error"
-                      : undefined
-                  }
-                  className="min-h-24"
-                />
-                {touched.shippingAddress && fieldErrors.shippingAddress ? (
-                  <p id="shipping-address-error" className="text-xs text-stamp">
-                    {fieldErrors.shippingAddress}
-                  </p>
-                ) : null}
-              </div>
-
-              {/* Packing / Sizing Notes */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="order-notes"
-                  className="block text-xs font-semibold text-ink"
-                >
-                  Packing or ratio notes{" "}
-                  <span className="font-normal text-ink-muted">(Optional)</span>
-                </label>
-                <Textarea
-                  id="order-notes"
-                  name="notes"
-                  rows={2}
-                  placeholder="e.g., Lean slightly heavier on L/XL, prefer earth tones & washed black"
-                  value={values.notes}
-                  onChange={(e) => handleFieldChange("notes", e.target.value)}
-                  className="min-h-20"
-                />
-              </div>
-
-              <div className="space-y-2.5 pt-1">
-                <Button
-                  type="submit"
-                  size="lg"
-                  disabled={preview || submitting || isOutOfStock || isPaused}
-                  className="w-full font-medium"
-                >
-                  {preview ? "Preview only — orders disabled" : isPaused
-                    ? "Bale Currently Paused"
-                    : isOutOfStock
-                      ? "Sold Out — Restocking"
-                      : submitting
-                        ? "Reserving lot..."
-                        : priceUpdatedNotice
-                          ? `Confirm Updated Total ${formatUsd(calc.subtotalUsd)}`
-                          : `Reserve & Pay ${formatUsd(calc.subtotalUsd)}`}
-                </Button>
-
-                <p className="flex items-start gap-2 text-[11px] leading-relaxed text-ink-muted">
-                  <ShieldCheck
-                    className="mt-0.5 size-3.5 shrink-0 text-forest"
-                    aria-hidden="true"
+                {/* Full Name */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="buyer-name"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Full name{" "}
+                    <span className="text-stamp" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <Input
+                    ref={nameInputRef}
+                    id="buyer-name"
+                    name="buyerName"
+                    type="text"
+                    required
+                    autoComplete="name"
+                    enterKeyHint="next"
+                    placeholder="Alex Mercer"
+                    value={values.buyerName}
+                    onChange={(e) =>
+                      handleFieldChange("buyerName", e.target.value)
+                    }
+                    onBlur={() => handleFieldBlur("buyerName")}
+                    aria-invalid={
+                      touched.buyerName && fieldErrors.buyerName
+                        ? "true"
+                        : "false"
+                    }
+                    aria-describedby={
+                      touched.buyerName && fieldErrors.buyerName
+                        ? "buyer-name-error"
+                        : undefined
+                    }
                   />
-                  <span>
-                    {preview ? "Sample catalog. Please do not enter personal information." :
-                      "We’ll send your inspection video before dispatch. Review the lot and approve it before we ship."}
-                  </span>
-                </p>
-              </div>
+                  {touched.buyerName && fieldErrors.buyerName ? (
+                    <p id="buyer-name-error" className="text-xs text-stamp">
+                      {fieldErrors.buyerName}
+                    </p>
+                  ) : null}
+                </div>
+
+                {/* Email */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="buyer-email"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Email address{" "}
+                    <span className="text-stamp" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <Input
+                    ref={emailInputRef}
+                    id="buyer-email"
+                    name="buyerEmail"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    placeholder="buyer@vintagearchive.co"
+                    value={values.buyerEmail}
+                    onChange={(e) =>
+                      handleFieldChange("buyerEmail", e.target.value)
+                    }
+                    onBlur={() => handleFieldBlur("buyerEmail")}
+                    aria-invalid={
+                      touched.buyerEmail && fieldErrors.buyerEmail
+                        ? "true"
+                        : "false"
+                    }
+                    aria-describedby={
+                      touched.buyerEmail && fieldErrors.buyerEmail
+                        ? "buyer-email-error"
+                        : undefined
+                    }
+                  />
+                  {touched.buyerEmail && fieldErrors.buyerEmail ? (
+                    <p id="buyer-email-error" className="text-xs text-stamp">
+                      {fieldErrors.buyerEmail}
+                    </p>
+                  ) : null}
+                </div>
+
+                {/* WhatsApp (MANDATORY) */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="buyer-whatsapp"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    WhatsApp number{" "}
+                    <span className="text-stamp" aria-hidden="true">
+                      *
+                    </span>
+                    <span className="ml-1.5 font-measurement text-[11px] font-normal text-forest">
+                      (Required for inspection video)
+                    </span>
+                  </label>
+                  <Input
+                    ref={whatsappInputRef}
+                    id="buyer-whatsapp"
+                    name="buyerWhatsapp"
+                    type="tel"
+                    inputMode="tel"
+                    required
+                    autoComplete="tel"
+                    enterKeyHint="next"
+                    placeholder="+1 917 555 0148"
+                    value={values.buyerWhatsapp}
+                    onChange={(e) =>
+                      handleFieldChange("buyerWhatsapp", e.target.value)
+                    }
+                    onBlur={() => handleFieldBlur("buyerWhatsapp")}
+                    aria-invalid={
+                      touched.buyerWhatsapp && fieldErrors.buyerWhatsapp
+                        ? "true"
+                        : "false"
+                    }
+                    aria-describedby={
+                      touched.buyerWhatsapp && fieldErrors.buyerWhatsapp
+                        ? "buyer-whatsapp-help buyer-whatsapp-error"
+                        : "buyer-whatsapp-help"
+                    }
+                  />
+                  <p
+                    id="buyer-whatsapp-help"
+                    className="text-xs text-ink-muted"
+                  >
+                    Your uncut pre-shipment inspection video and floor-scale
+                    photo are sent directly to this WhatsApp number + email
+                    before dispatch.
+                  </p>
+                  {touched.buyerWhatsapp && fieldErrors.buyerWhatsapp ? (
+                    <p id="buyer-whatsapp-error" className="text-xs text-stamp">
+                      {fieldErrors.buyerWhatsapp}
+                    </p>
+                  ) : null}
+                </div>
+
+                {/* Company / Shop Name (Optional) */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="company-name"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Shop or business name{" "}
+                    <span className="font-normal text-ink-muted">
+                      (Optional)
+                    </span>
+                  </label>
+                  <Input
+                    id="company-name"
+                    name="companyName"
+                    type="text"
+                    autoComplete="organization"
+                    enterKeyHint="next"
+                    placeholder="Mercer Street Vintage LLC"
+                    value={values.companyName}
+                    onChange={(e) =>
+                      handleFieldChange("companyName", e.target.value)
+                    }
+                  />
+                </div>
+
+                {/* Shipping Address */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="shipping-address"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Door-to-door DDP delivery address{" "}
+                    <span className="text-stamp" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <Textarea
+                    ref={addressInputRef}
+                    id="shipping-address"
+                    name="shippingAddress"
+                    required
+                    autoComplete="street-address"
+                    rows={3}
+                    placeholder="248 Wythe Ave, Unit 2B, Brooklyn, NY 11249, United States"
+                    value={values.shippingAddress}
+                    onChange={(e) =>
+                      handleFieldChange("shippingAddress", e.target.value)
+                    }
+                    onBlur={() => handleFieldBlur("shippingAddress")}
+                    aria-invalid={
+                      touched.shippingAddress && fieldErrors.shippingAddress
+                        ? "true"
+                        : "false"
+                    }
+                    aria-describedby={
+                      touched.shippingAddress && fieldErrors.shippingAddress
+                        ? "shipping-address-error"
+                        : undefined
+                    }
+                    className="min-h-24"
+                  />
+                  {touched.shippingAddress && fieldErrors.shippingAddress ? (
+                    <p
+                      id="shipping-address-error"
+                      className="text-xs text-stamp"
+                    >
+                      {fieldErrors.shippingAddress}
+                    </p>
+                  ) : null}
+                </div>
+
+                {/* Packing / Sizing Notes */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="order-notes"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Packing or ratio notes{" "}
+                    <span className="font-normal text-ink-muted">
+                      (Optional)
+                    </span>
+                  </label>
+                  <Textarea
+                    id="order-notes"
+                    name="notes"
+                    rows={2}
+                    placeholder="e.g., Lean slightly heavier on L/XL, prefer earth tones & washed black"
+                    value={values.notes}
+                    onChange={(e) => handleFieldChange("notes", e.target.value)}
+                    className="min-h-20"
+                  />
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <Button
+                    type="submit"
+                    size="lg"
+                    disabled={preview || submitting || isOutOfStock || isPaused}
+                    className="w-full font-medium"
+                  >
+                    {preview
+                      ? "Preview only — orders disabled"
+                      : isPaused
+                        ? "Bale Currently Paused"
+                        : isOutOfStock
+                          ? "Sold Out — Restocking"
+                          : submitting
+                            ? "Reserving lot..."
+                            : priceUpdatedNotice
+                              ? `Confirm Updated Total ${formatUsd(calc.subtotalUsd)}`
+                              : `Reserve & Pay ${formatUsd(calc.subtotalUsd)}`}
+                  </Button>
+
+                  <p className="flex items-start gap-2 text-[11px] leading-relaxed text-ink-muted">
+                    <ShieldCheck
+                      className="mt-0.5 size-3.5 shrink-0 text-forest"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {preview
+                        ? "Sample catalog. Please do not enter personal information."
+                        : "We’ll send your inspection video before dispatch. Review the lot and approve it before we ship."}
+                    </span>
+                  </p>
+                </div>
+              </fieldset>
             </form>
           )}
         </div>
       </div>
 
-      {/* 200 kg+ Bulk Conversion Strip */}
-      <aside
-        aria-label="200 kg+ bulk wholesale credit"
-        className="rounded-[2px] border border-rule bg-paper-raised p-4"
-      >
-        <p className="font-serif text-lg font-medium text-ink">
-          Ordering 200 kg+ or custom ratios?
-        </p>
-        <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-          Message our export desk on WhatsApp — ask about verified trial credit
-          up to $350. Custom hoodie/trouser splits and ex-factory pallet rates
-          available directly from Guangzhou.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <a
-            href={bulkWhatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-[2px] border border-forest bg-forest px-3.5 py-2 text-xs font-medium text-paper transition-colors hover:bg-forest-hover"
-          >
-            <MessageCircle className="size-3.5" aria-hidden="true" />
-            <span>WhatsApp Export Desk ({product.skuCode})</span>
-          </a>
-          <Link
-            href="/bulk"
-            className="inline-flex min-h-10 items-center gap-1 rounded-[2px] border border-ink bg-paper-ledger px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-paper"
-          >
-            <span>200 kg+ Bulk &amp; Credit</span>
-            <ArrowUpRight className="size-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-      </aside>
+      <Link href="/bulk" className="text-sm underline">
+        Buying 200 kg or more?
+      </Link>
     </div>
   );
 }

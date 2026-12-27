@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
     default:
-      "Realism Thrift Global — Factory-Direct Vintage Hoodie & Trouser Bales",
+      "Realism Thrift Global — Shop Vintage Hoodies & Trousers by the Bale",
     template: "%s | Realism Thrift Global",
   },
   description:
@@ -40,10 +40,12 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "Realism Thrift Global",
     title:
-      "Realism Thrift Global — Factory-Direct Vintage Hoodie & Trouser Bales",
+      "Realism Thrift Global — Shop Vintage Hoodies & Trousers by the Bale",
     description:
       "Transparent vintage wholesale from our Mainland China sorting floor. Measured US/EU sizing, Air & Sea-Truck DDP calculator, and pre-shipment video sign-off.",
-    images: [{ url: "/images/hero-bale-warehouse.jpg", width: 1400, height: 1050 }],
+    images: [
+      { url: "/images/hero-bale-warehouse.jpg", width: 1400, height: 1050 },
+    ],
   },
 };
 
@@ -64,11 +66,6 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
-        {process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true" && (
-          <p id="preview" className="bg-forest p-2 text-center text-sm text-paper">
-            Sample catalog · Orders, inquiries and messaging are disabled in this preview.
-          </p>
-        )}
         {children}
       </body>
     </html>
