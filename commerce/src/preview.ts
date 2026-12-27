@@ -1,6 +1,10 @@
 import "reflect-metadata";
+import { adminProxy } from "./preview-admin";
 import {
-  bootstrapWorker,
+  bootstrap,
+  JobQueueService,
+  RequestContextService,
+  SessionService,
   TransactionalConnection,
   ProductVariantPrice,
   CurrencyCode,
@@ -20,8 +24,28 @@ async function start() {
     process.env.OCEANPAYMENT_ENABLED === "true"
   )
     throw Error("Requires isolated preview");
-  const worker = await bootstrapWorker(config);
-  const repo = worker.app
+  const internalPort = Number(process.env.PORT || 3000) + 1;
+  const app = await bootstrap({
+    ...config,
+    apiOptions: {
+      ...config.apiOptions,
+      hostname: "127.0.0.1",
+      port: internalPort,
+      cors: false,
+    },
+    authOptions: {
+      ...config.authOptions,
+      tokenMethod: "bearer",
+      sessionDuration: "4h",
+    },
+  });
+  const admin = adminProxy(
+    app.get(TransactionalConnection),
+    app.get(RequestContextService),
+    app.get(SessionService),
+    internalPort,
+  );
+  const repo = app
     .get(TransactionalConnection)
     .rawConnection.getRepository(ProductVariantPrice);
   async function prices() {
@@ -38,9 +62,9 @@ async function start() {
     );
   }
   const initial = await prices();
-  if (!bales.every((b) => initial.get(b.sku)?.price === b.baseUsdCents))
+  if (!bales.every((b) => initial.has(b.sku)))
     throw Error("Check preview seed");
-  await worker.startJobQueue();
+  await app.get(JobQueueService).start();
   createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Cache-Control", "no-store");
@@ -49,11 +73,13 @@ async function start() {
       res.end("{}");
     }
     try {
-      if (req.method !== "GET") return fail(405);
       const { pathname, searchParams: q } = new URL(
         req.url || "/",
         "http://localhost",
       );
+      if (pathname.startsWith("/admin/") || pathname === "/admin-api")
+        return await admin(req, res, pathname);
+      if (req.method !== "GET") return fail(405);
       if (pathname === "/health") return res.end('{"ready":true}');
       if (pathname !== "/quote") return fail(404);
       const countryCode = q.get("country") || "",

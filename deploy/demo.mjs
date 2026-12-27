@@ -3,6 +3,51 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const p = url.pathname;
+    if (url.hostname === "vintage-admin.realismthriftglobal.com") {
+      const assertion = request.headers.get("cf-access-jwt-assertion");
+      if (
+        !assertion ||
+        !/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(env.QUOTE_ORIGIN)
+      )
+        return new Response(null, { status: 403 });
+      if (p === "/logout")
+        return Response.redirect(url.origin + "/cdn-cgi/access/logout");
+      if (p === "/" || p === "/admin")
+        return Response.redirect(url.origin + "/admin/");
+      const api = p === "/admin-api";
+      if (
+        api
+          ? request.method !== "POST" ||
+            request.headers.get("origin") !== url.origin ||
+            !request.headers.get("content-type")?.startsWith("application/json")
+          : !p.startsWith("/admin/") || request.method !== "GET"
+      )
+        return new Response(null, { status: 404 });
+      const headers = new Headers({ "cf-access-jwt-assertion": assertion });
+      if (api) {
+        headers.set("content-type", "application/json");
+        headers.set("origin", url.origin);
+        const channel = request.headers.get("vendure-token");
+        if (channel) headers.set("vendure-token", channel);
+      }
+      const r = await fetch(env.QUOTE_ORIGIN + p + url.search, {
+        method: request.method,
+        headers,
+        body: api ? request.body : undefined,
+        redirect: "manual",
+      });
+      return new Response(r.body, {
+        status: r.status,
+        headers: {
+          "content-type":
+            r.headers.get("content-type") || "application/octet-stream",
+          "cache-control": "no-store",
+          "x-frame-options": "DENY",
+          "x-robots-tag": "noindex",
+          "referrer-policy": "no-referrer",
+        },
+      });
+    }
     if (url.hostname !== "preview.realismthriftglobal.com")
       return new Response(null, { status: 404 });
     if (!["GET", "HEAD"].includes(request.method))
@@ -52,7 +97,7 @@ export default {
         p.endsWith("js") ? "application/javascript" : "text/css",
       );
     if (
-      !/^\/(?:bales(?:\/[a-z0-9-]+)?|checkout|order|bulk|guide|approve\/demo-lot-260408)?\/?$/.test(
+      !/^\/(?:bales(?:\/[a-z0-9-]+)?|account(?:\/(?:login|register))?|cart|checkout|order|bulk|guide|approve\/demo-lot-260408)?\/?$/.test(
         p,
       )
     )

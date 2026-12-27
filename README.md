@@ -85,7 +85,13 @@ The isolated demo is a separate React entry point in `src/preview` using the sto
 
 1. Run `node deploy/build-demo.mjs` with Node 24 and the root dependencies installed. The build checks the Vendure sample seed against the storefront. Publish `.wrangler/demo/worker.mjs` as a module to `realism-thrift-preview` only. Retain existing ASSETS (public/images), PREVIEW_DB and self binding. Never attach live credentials. Set QUOTE_ORIGIN to the HTTPS Railway service origin once available.
 2. On a dedicated Railway staging project use an empty Postgres database. Set the service root to /commerce, config to /commerce/railway.toml, VINTAGE_PREVIEW=true and DATABASE_URL to the private Postgres reference. Use the Docker image command or explicitly run `sh preview.sh`. This migrates and seeds test data on startup and runs Vendure jobs and a GET-only price service in one process. Expose only this service, never a public database or admin API. Verify /health and /quote?country=US&zip=90210&speed=standard&item=RTG-HD-18A:1 before binding the origin.
-3. With Playwright installed and CHROMIUM set to a local Chromium binary, run `node tests/preview-flow.cjs`. Confirm the checkout displays Vendure. Offline mode uses the labeled local estimate. Test rates, stock ceilings and FX are fixtures. Orders, inspection and dispatch are tab-scoped simulations. No card input, customer records, real videos, email or tracking events. The silent inspection example sequences the existing hoodie bale, grading flatlay and inspection still.
+3. With Playwright installed and CHROMIUM set to a local Chromium binary, run `node tests/preview-flow.cjs`. Check that the quote request succeeds and the fallback warning is absent. Offline mode uses the labeled local estimate. Test rates, stock ceilings and FX are fixtures. Orders, inspection and dispatch are tab-scoped simulations. No card input, customer records, real videos, email or tracking events. The silent inspection example sequences the existing hoodie bale, grading flatlay and inspection still.
+
+### Preview access
+
+The customer routes are `/account/register`, `/account/login`, `/account`, `/cart` and `/checkout`. The inline inbox is a tab-local illustration of email verification. It grants no backend privileges. Checkout sends only SKU counts, delivery speed, country and postcode for a quote. Use fictitious details.
+
+The native staging console lives at https://vintage-admin.realismthriftglobal.com/admin/ behind an owner-only Cloudflare Access email policy. The Railway gateway verifies the signed Access assertion against ACCESS_ISSUER, ACCESS_AUD and ACCESS_OWNER before forwarding to the loopback Vendure server. Use https://vintage-admin.realismthriftglobal.com/logout to end the Access session. The staging console contains seeded catalog data. Browser-only orders and customer accounts never enter Vendure. Asset uploads are disabled.
 
 ### Previous read-only Next preview (rollback)
 
