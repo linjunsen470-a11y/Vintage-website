@@ -202,7 +202,7 @@ export function ApprovalPortalClient({
 
   if (!data || fetchError) {
     const helpWhatsapp = buildWhatsAppUrl(
-      `Hi Realism Thrift Global, I need help opening my pre-shipment approval link (token: ${token}).`
+      `Hi Realism Thrift Global, I need help opening my pre-shipment approval link.`
     );
 
     return (
@@ -259,7 +259,7 @@ export function ApprovalPortalClient({
           : null;
 
   const flagIssueUrl = buildWhatsAppUrl(
-    `Hi Realism Thrift Global export desk, I am reviewing Pre-Shipment Certificate ${data.orderNumber} (${data.skuCode}, token ${token}) and want to flag a question before dispatch.`
+    `Hi Realism Thrift Global export desk, I am reviewing Pre-Shipment Certificate ${data.orderNumber} (${data.skuCode}) and want to flag a question before dispatch.`
   );
 
   const trackingWhatsappUrl = buildWhatsAppUrl(

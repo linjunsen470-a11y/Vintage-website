@@ -98,12 +98,8 @@ export async function POST(request: Request) {
     );
   }
 
-  // Trial-to-bulk credit rule: up to $350 for 200-499 kg, up to $500 for 500 kg+ when a prior trial order is supplied
-  const estimatedCreditUsd = priorTrialOrderNumber
-    ? targetWeightKg >= 500
-      ? 500
-      : 350
-    : 0;
+  // A supplied reference requests manual review. Never award unverified credit.
+  const estimatedCreditUsd = 0;
 
   try {
     const { inquiry, storageMode } = await createBulkInquiry({

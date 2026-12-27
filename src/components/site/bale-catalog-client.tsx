@@ -308,7 +308,7 @@ export function BaleCatalogClient({
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-ink-muted">
             Unlock lower per-kg factory rates, custom size-curve splits, and
-            apply 100% of your trial bale value (up to $350) directly to your
+            request up to $350 in verified trial credit on your
             first bulk shipment invoice.
           </p>
         </div>

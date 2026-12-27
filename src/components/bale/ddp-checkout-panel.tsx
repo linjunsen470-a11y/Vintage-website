@@ -101,6 +101,7 @@ function validateField(name: RequiredFieldKey, value: string): string | null {
 }
 
 export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
+  const preview = process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true";
   const [productOverride, setProductOverride] =
     React.useState<BaleProduct | null>(null);
   const liveProduct =
@@ -343,7 +344,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
             <Badge variant="forest">
               <Ticket className="size-3" aria-hidden="true" />
               <span>
-                Up to {formatUsd(calc.trialCreditEligibleUsd)} bulk credit
+                {calc.trialCreditEligibleUsd ? `Up to ${formatUsd(calc.trialCreditEligibleUsd)} after verification` : "Wholesale rates at 200 kg+"}
               </span>
             </Badge>
           </div>
@@ -591,7 +592,7 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
             <div className="flex items-center justify-between py-2">
               <dt className="text-ink-muted">200 kg+ bulk credit</dt>
               <dd className="font-measurement text-right text-ink">
-                {formatUsd(calc.trialCreditEligibleUsd)} credited on bulk
+                {calc.trialCreditEligibleUsd ? `Up to ${formatUsd(calc.trialCreditEligibleUsd)} after verification` : "Trial bales only"}
               </dd>
             </div>
           </dl>
@@ -973,10 +974,10 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                 <Button
                   type="submit"
                   size="lg"
-                  disabled={submitting || isOutOfStock || isPaused}
+                  disabled={preview || submitting || isOutOfStock || isPaused}
                   className="w-full font-medium"
                 >
-                  {isPaused
+                  {preview ? "Preview only — orders disabled" : isPaused
                     ? "Bale Currently Paused"
                     : isOutOfStock
                       ? "Sold Out — Restocking"
@@ -993,13 +994,8 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
                     aria-hidden="true"
                   />
                   <span>
-                    Mock checkout runs through our decoupled{" "}
-                    <span className="font-measurement text-ink">
-                      PaymentProvider
-                    </span>{" "}
-                    adapter — Oceanpayment hosted gateway connects directly
-                    without altering this flow. Zero chargebacks: nothing ships
-                    until you approve your inspection video.
+                    {preview ? "Sample catalog. Please do not enter personal information." :
+                      "We’ll send your inspection video before dispatch. Review the lot and approve it before we ship."}
                   </span>
                 </p>
               </div>
@@ -1017,8 +1013,8 @@ export function DdpCheckoutPanel({ product }: DdpCheckoutPanelProps) {
           Ordering 200 kg+ or custom ratios?
         </p>
         <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-          Message our export desk on WhatsApp — your trial bale credits 100%
-          toward bulk. Custom hoodie/trouser splits and ex-factory pallet rates
+          Message our export desk on WhatsApp — ask about verified trial credit
+          up to $350. Custom hoodie/trouser splits and ex-factory pallet rates
           available directly from Guangzhou.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
