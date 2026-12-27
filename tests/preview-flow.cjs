@@ -35,6 +35,9 @@ async function test() {
         );
         await page.locator(".grid a").first().click();
         await click("Add to bag");
+        await text(/Vendure|Offline/).waitFor();
+        assert(await text("Continue to card").isEnabled());
+        await text("Total · USD").waitFor();
         await click("Add another pack");
         await page.locator(".grid button").nth(1).click();
         await page.locator(".line").nth(1).waitFor();
