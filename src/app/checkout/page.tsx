@@ -51,13 +51,13 @@ export default async function CheckoutPage({
 
   return (
     <ShopifyCheckoutClient
+      key={slugParam}
       products={products}
       initialSlug={slugParam}
       initialQuantity={initialQuantity}
       initialShipping={initialShipping}
       initialRegion={initialRegion}
       gatewayStatus={gatewayStatus}
-      hasExplicitQuerySlug={Boolean(slugParam)}
       returnedFromGateway={returnedFromGateway}
       returnedOrderNumber={returnedOrderNumber}
     />

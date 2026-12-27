@@ -35,7 +35,10 @@ try {
   const edit = (fields, status = 200) => request('admin/products', status, {slug,...fields}, 'PATCH');
   await edit({stockCount: 1, expectedStockCount: stockCount});
   const buyer = { productSlug: slug, buyerName: 'Test Buyer', buyerEmail: 'buyer@example.invalid',
-    buyerWhatsapp: '+12025550123', shippingAddress: 'Test address', shippingMethod: 'air_ddp', destinationRegion: 'US' };
+    buyerWhatsapp: '+12025550123', shippingAddress: 'Test address', shippingMethod: 'air_ddp', destinationRegion: 'US', destinationCountry: 'US' };
+  for (const destinationCountry of [undefined, 'ZZ', 'FR', 123]) {
+    await request('checkout', 400, {...buyer, destinationCountry});
+  }
   const {orderId, approvalToken} = await request('checkout', 201, buyer);
   assert.equal((await edit({airDdpUsd: 505})).item.stockCount, 0);
   await edit({stockCount: 2, expectedStockCount: 1}, 409);
@@ -60,7 +63,10 @@ try {
   assert.equal((await request('approvals/'+c, 200, {confirmed:true})).orderStatus,'approved_to_ship');
   await order({action:'attach_video',pieceCountVerified:19},409);
   await edit({stockCount:1, expectedStockCount:0});
-  const pending = await request('checkout',201,buyer);
+  const pending = await request('checkout', 201, {
+    ...buyer, destinationCountry: 'FR', destinationRegion: 'EU', shippingAddress: 'Paris, France',
+  });
+  assert.equal(pending.amountUsd, 505 + 12);
   await db.prepare("UPDATE orders SET created_at='2000-01-01' WHERE id=?").bind(pending.orderId).run();
   for(let i=0;i<2;i++) assert.equal((await request('products',200)).items.find(p=>p.slug===slug).stockCount,1);
   const inquiry = await request('bulk-inquiries',201,{contactName:'Test Buyer', email:buyer.buyerEmail,

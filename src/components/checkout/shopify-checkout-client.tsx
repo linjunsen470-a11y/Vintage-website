@@ -29,6 +29,8 @@ import type {
   CheckoutResponseBody,
 } from "@/lib/api-types";
 import {
+  DELIVERY_COUNTRIES,
+  type DeliveryCountryOption,
   REGION_FREIGHT_ADJUSTMENT_USD,
   buildWhatsAppUrl,
   calculateDdpPricing,
@@ -54,39 +56,9 @@ export interface ShopifyCheckoutClientProps {
   initialShipping?: ShippingMethod;
   initialRegion?: DestinationRegion;
   gatewayStatus: CheckoutGatewayStatus;
-  hasExplicitQuerySlug: boolean;
   returnedFromGateway?: boolean;
   returnedOrderNumber?: string;
 }
-
-interface DeliveryCountryOption {
-  code: string;
-  name: string;
-  region: DestinationRegion;
-}
-
-const DELIVERY_COUNTRIES: DeliveryCountryOption[] = [
-  { code: "US", name: "United States", region: "US" },
-  { code: "GB", name: "United Kingdom", region: "UK" },
-  { code: "DE", name: "Germany", region: "EU" },
-  { code: "FR", name: "France", region: "EU" },
-  { code: "IT", name: "Italy", region: "EU" },
-  { code: "NL", name: "Netherlands", region: "EU" },
-  { code: "ES", name: "Spain", region: "EU" },
-  { code: "BE", name: "Belgium", region: "EU" },
-  { code: "AT", name: "Austria", region: "EU" },
-  { code: "SE", name: "Sweden", region: "EU" },
-  { code: "PL", name: "Poland", region: "EU" },
-  { code: "IE", name: "Ireland", region: "EU" },
-  { code: "PT", name: "Portugal", region: "EU" },
-  { code: "DK", name: "Denmark", region: "EU" },
-  { code: "FI", name: "Finland", region: "EU" },
-  { code: "CZ", name: "Czechia", region: "EU" },
-  { code: "GR", name: "Greece", region: "EU" },
-  { code: "HU", name: "Hungary", region: "EU" },
-  { code: "RO", name: "Romania", region: "EU" },
-  { code: "LU", name: "Luxembourg", region: "EU" },
-];
 
 const DEFAULT_COUNTRY_BY_REGION: Record<DestinationRegion, string> = {
   US: "US",
@@ -211,17 +183,16 @@ export function ShopifyCheckoutClient({
   initialShipping = "sea_truck_ddp",
   initialRegion = "US",
   gatewayStatus,
-  hasExplicitQuerySlug,
   returnedFromGateway = false,
   returnedOrderNumber,
 }: ShopifyCheckoutClientProps) {
   const preview = process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true";
 
+  const hasExplicitQuerySlug = initialSlug !== undefined;
   const defaultProduct = React.useMemo(() => {
-    const bySlug = initialSlug
-      ? products.find((p) => p.slug === initialSlug)
-      : undefined;
-    if (bySlug) return bySlug;
+    if (initialSlug !== undefined) {
+      return products.find((p) => p.slug === initialSlug);
+    }
     return (
       products.find((p) => p.featured && p.stockCount > 0) ??
       products.find((p) => p.stockCount > 0) ??
@@ -350,7 +321,7 @@ export function ShopifyCheckoutClient({
     return (
       <div className="mx-auto max-w-3xl px-4 py-16 text-center">
         <h1 className="font-serif text-3xl font-medium text-ink">
-          No bales available for checkout
+          {hasExplicitQuerySlug ? "This bale is unavailable" : "No bales available for checkout"}
         </h1>
         <p className="mt-3 text-sm text-ink-muted">
           Return to the catalog to inspect current Guangzhou floor stock.

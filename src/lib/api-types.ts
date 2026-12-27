@@ -13,7 +13,7 @@ export interface CheckoutRequestBody {
   quantity: number;
   shippingMethod: ShippingMethod;
   destinationRegion: DestinationRegion;
-  destinationCountry?: string;
+  destinationCountry: string;
   expectedTotalUsd?: number;
   buyerName: string;
   buyerEmail: string;

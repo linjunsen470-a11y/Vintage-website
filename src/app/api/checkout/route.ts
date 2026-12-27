@@ -16,7 +16,7 @@ import type {
 } from "@/lib/api-types";
 import {
   calculateDdpPricing,
-  type DestinationRegion,
+  DELIVERY_COUNTRIES,
   type ShippingMethod,
 } from "@/lib/catalog";
 import { sendOrderConfirmationEmail } from "@/lib/email";
@@ -26,7 +26,6 @@ const VALID_SHIPPING_METHODS = new Set<ShippingMethod>([
   "air_ddp",
   "sea_truck_ddp",
 ]);
-const VALID_REGIONS = new Set<DestinationRegion>(["US", "EU", "UK"]);
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -51,12 +50,10 @@ export async function POST(request: Request) {
   const productSlug = body.productSlug?.trim() ?? "";
   const quantity = Number(body.quantity ?? 1);
   const shippingMethod = body.shippingMethod as ShippingMethod;
-  const destinationRegion = body.destinationRegion as DestinationRegion;
-  const destinationCountryRaw = body.destinationCountry?.trim().toUpperCase();
-  const destinationCountry =
-    destinationCountryRaw && /^[A-Z]{2}$/.test(destinationCountryRaw)
-      ? destinationCountryRaw
-      : undefined;
+  const countryCode = typeof body.destinationCountry === "string"
+    ? body.destinationCountry.trim().toUpperCase()
+    : "";
+  const country = DELIVERY_COUNTRIES.find((item) => item.code === countryCode);
   const buyerName = body.buyerName?.trim() ?? "";
   const buyerEmail = body.buyerEmail?.trim() ?? "";
   const buyerWhatsapp = body.buyerWhatsapp?.trim() ?? "";
@@ -86,12 +83,13 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
-  if (!VALID_REGIONS.has(destinationRegion)) {
+  if (!country || country.region !== body.destinationRegion) {
     return NextResponse.json(
-      { error: 'destinationRegion must be "US", "EU", or "UK".' },
+      { error: "Select a supported delivery country and its matching freight zone." },
       { status: 400 }
     );
   }
+  const { code: destinationCountry, region: destinationRegion } = country;
   if (
     expectedTotalUsd !== undefined &&
     (!Number.isFinite(expectedTotalUsd) || expectedTotalUsd <= 0)
