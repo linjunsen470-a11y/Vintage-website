@@ -1,0 +1,134 @@
+[
+  {
+    "sku": "RTG-HD-18A",
+    "slug": "heavyweight-90s-hoodies-trial-18kg",
+    "title": "90s Heavyweight Pullover Hoodies",
+    "weightKg": 18,
+    "minPcs": 28,
+    "maxPcs": 32,
+    "grade": "Grade A",
+    "baseUsdCents": 22800,
+    "stock": 9
+  },
+  {
+    "sku": "RTG-HD-25Z",
+    "slug": "washed-zip-hoodies-style-25kg",
+    "title": "Sun-Faded & Garment-Dyed Zip Hoodies",
+    "weightKg": 25,
+    "minPcs": 40,
+    "maxPcs": 46,
+    "grade": "Cream / Grade A",
+    "baseUsdCents": 34000,
+    "stock": 6
+  },
+  {
+    "sku": "RTG-TR-20DK",
+    "slug": "double-knee-work-trousers-20kg",
+    "title": "Double-Knee Duck & Carpenter Trousers",
+    "weightKg": 20,
+    "minPcs": 24,
+    "maxPcs": 28,
+    "grade": "Grade A",
+    "baseUsdCents": 26000,
+    "stock": 7
+  },
+  {
+    "sku": "RTG-TR-25DN",
+    "slug": "90s-wide-leg-denim-25kg",
+    "title": "90s Loose & Baggy Indigo Denim",
+    "weightKg": 25,
+    "minPcs": 34,
+    "maxPcs": 38,
+    "grade": "Grade A",
+    "baseUsdCents": 31000,
+    "stock": 11
+  },
+  {
+    "sku": "RTG-HD-45CL",
+    "slug": "collegiate-athletic-hoodies-45kg",
+    "title": "Collegiate & Athletic Fleece Hoodies",
+    "weightKg": 45,
+    "minPcs": 74,
+    "maxPcs": 82,
+    "grade": "Grade A",
+    "baseUsdCents": 49500,
+    "stock": 5
+  },
+  {
+    "sku": "RTG-MX-15ST",
+    "slug": "hoodie-trouser-starter-split-15kg",
+    "title": "Shop Starter Split: Hoodies + Work Trousers",
+    "weightKg": 15,
+    "minPcs": 21,
+    "maxPcs": 25,
+    "grade": "Cream / Grade A",
+    "baseUsdCents": 21500,
+    "stock": 14
+  },
+  {
+    "sku": "RTG-HD-25WK",
+    "slug": "workwear-canvas-hoodies-25kg",
+    "title": "Thermal-Lined & Workwear Fleece Hoodies",
+    "weightKg": 25,
+    "minPcs": 30,
+    "maxPcs": 35,
+    "grade": "Grade A/B",
+    "baseUsdCents": 33000,
+    "stock": 4
+  },
+  {
+    "sku": "RTG-HD-20GR",
+    "slug": "oversized-graphic-hoodies-20kg",
+    "title": "Oversized Street & Graphic Hoodies",
+    "weightKg": 20,
+    "minPcs": 32,
+    "maxPcs": 36,
+    "grade": "Grade A",
+    "baseUsdCents": 24500,
+    "stock": 8
+  },
+  {
+    "sku": "RTG-HD-45BL",
+    "slug": "blank-french-terry-hoodies-45kg",
+    "title": "Vintage Blank & Loopback Hoodies",
+    "weightKg": 45,
+    "minPcs": 78,
+    "maxPcs": 86,
+    "grade": "Grade A",
+    "baseUsdCents": 46000,
+    "stock": 6
+  },
+  {
+    "sku": "RTG-TR-25CG",
+    "slug": "military-cargo-fatigue-25kg",
+    "title": "Surplus Ripstop Cargo & Fatigue Trousers",
+    "weightKg": 25,
+    "minPcs": 36,
+    "maxPcs": 42,
+    "grade": "Grade A",
+    "baseUsdCents": 31800,
+    "stock": 8
+  },
+  {
+    "sku": "RTG-TR-18CD",
+    "slug": "pleated-corduroy-trousers-18kg",
+    "title": "Wide-Wale Corduroy & Pleated Chinos",
+    "weightKg": 18,
+    "minPcs": 28,
+    "maxPcs": 33,
+    "grade": "Cream / Grade A",
+    "baseUsdCents": 23200,
+    "stock": 10
+  },
+  {
+    "sku": "RTG-TR-45MX",
+    "slug": "vintage-denim-work-trousers-45kg",
+    "title": "Core 90s Denim & Workwear Trousers Mix",
+    "weightKg": 45,
+    "minPcs": 64,
+    "maxPcs": 74,
+    "grade": "Grade A",
+    "baseUsdCents": 48500,
+    "stock": 5
+  }
+]

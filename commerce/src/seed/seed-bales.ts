@@ -34,7 +34,8 @@ import { config } from "../vendure-config";
  * - UK channel (realismthrift-uk): GBP, pricesIncludeTax = true (20% UK VAT included)
  * - EU channel (realismthrift-eu): EUR, pricesIncludeTax = true (unified EU EUR VAT-inclusive retail price)
  */
-const INITIAL_BALES = [
+import previewBales from "./preview-bales.json";
+const INITIAL_BALES = process.env.VINTAGE_PREVIEW === "true" ? previewBales : [
   { sku: "RTG-HD-18A", slug: "heavyweight-90s-hoodies-trial-18kg", title: "90s Heavyweight Pullover Hoodies (18 kg)", weightKg: 18, minPcs: 28, maxPcs: 34, grade: "Cream / Grade A", baseUsdCents: 21000, stock: 14 },
   { sku: "RTG-TR-20DK", slug: "double-knee-work-trousers-trial-20kg", title: "Double-Knee & Work Trousers (20 kg)", weightKg: 20, minPcs: 24, maxPcs: 30, grade: "Grade A/B", baseUsdCents: 22500, stock: 11 },
   { sku: "RTG-MX-15ST", slug: "shop-starter-split-hoodies-trousers-15kg", title: "Starter Split: Hoodies + Work Trousers (15 kg)", weightKg: 15, minPcs: 21, maxPcs: 26, grade: "Grade A", baseUsdCents: 19000, stock: 18 },

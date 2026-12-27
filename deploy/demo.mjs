@@ -1,0 +1,65 @@
+// files is populated at build time by build-demo.mjs.
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+    if (url.hostname !== "preview.realismthriftglobal.com")
+      return new Response(null, { status: 404 });
+    if (!["GET", "HEAD"].includes(request.method))
+      return new Response(null, { status: 405 });
+    function reply(data, type, status = 200) {
+      return new Response(request.method === "HEAD" ? null : data, {
+        status,
+        headers: {
+          "content-type": type,
+          "cache-control": "no-store",
+          "x-robots-tag": "noindex, nofollow",
+          "referrer-policy": "no-referrer",
+          "content-security-policy":
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        },
+      });
+    }
+    if (p === "/api/preview-quote") {
+      if (
+        !/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(env.QUOTE_ORIGIN) ||
+        url.search.length > 640
+      )
+        return reply("{}", "application/json", 503);
+      try {
+        const q = new URLSearchParams();
+        for (const name of ["country", "zip", "speed", "item"])
+          for (const value of url.searchParams.getAll(name))
+            q.append(name, value);
+        const r = await fetch(env.QUOTE_ORIGIN + "/quote?" + q, {
+          redirect: "error",
+          signal: AbortSignal.timeout(6000),
+        });
+        if (r.ok)
+          return reply(JSON.stringify(await r.json()), "application/json");
+      } catch {}
+      return reply("{}", "application/json", 503);
+    }
+    if (/^\/images\/[a-z-]+\.jpg$/.test(p)) return env.ASSETS.fetch(request);
+    if (p === "/sample.mp4")
+      return reply(
+        Uint8Array.from(atob(files[p]), (c) => c.charCodeAt(0)),
+        "video/mp4",
+      );
+    if (p === "/shop.js" || p === "/shop.css")
+      return reply(
+        files[p],
+        p.endsWith("js") ? "application/javascript" : "text/css",
+      );
+    if (
+      !/^\/(?:bales(?:\/[a-z0-9-]+)?|checkout|order|bulk|guide|approve\/demo-lot-260408)?\/?$/.test(
+        p,
+      )
+    )
+      return new Response(null, { status: 404 });
+    return reply(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vintage packs · Realism Thrift</title><link rel="stylesheet" href="/shop.css"><script defer src="/shop.js"></script></head><body><div id="root"></div></body></html>`,
+      "text/html;charset=utf-8",
+    );
+  },
+};
