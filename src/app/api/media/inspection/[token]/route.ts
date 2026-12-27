@@ -21,7 +21,13 @@ export async function GET(
       );
     }
 
-    const { approval, r2ObjectKey } = await getApprovalByToken(trimmed);
+    const { approval, r2ObjectKey, isLatest } = await getApprovalByToken(trimmed);
+    if (approval && !isLatest) {
+      return NextResponse.json(
+        { error: "This inspection has been replaced. Open the latest link." },
+        { status: 409, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
     if (!approval) {
       return NextResponse.json(
         { error: "Invalid approval token." },

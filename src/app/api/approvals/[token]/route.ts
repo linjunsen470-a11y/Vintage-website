@@ -33,7 +33,13 @@ export async function GET(
       );
     }
 
-    const { approval } = await getApprovalByToken(trimmed);
+    const { approval, isLatest } = await getApprovalByToken(trimmed);
+    if (approval && !isLatest) {
+      return NextResponse.json(
+        { error: "This inspection has been replaced. Open the latest link." },
+        { status: 409, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
     if (!approval) {
       return NextResponse.json(
         { error: "Pre-shipment approval link not found or expired." },
@@ -80,6 +86,10 @@ export async function POST(
       );
     }
 
+    const body = await request.json().catch(() => null);
+    if (body?.confirmed !== true) {
+      return NextResponse.json({ error: "Confirm the inspection first." }, { status: 400 });
+    }
     const ip = extractClientIp(request);
     const userAgent =
       request.headers.get("user-agent")?.trim().slice(0, 500) ||

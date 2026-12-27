@@ -8,7 +8,7 @@ Factory-direct vintage hoodie and trouser bale storefront built on Next.js App R
 - `/` — Archival editorial landing page, factory trust bar, featured bale grid, flat-laid US/EU grading breakdown, unboxing video evidence wall, and trial-to-200 kg+ bulk credit pathway
 - `/bales` — Filterable catalog of 12 curated hoodie, trouser, and starter split bales (15–20 kg trial, 25 kg style, 45 kg standard) with live Sea-Truck vs Air DDP per-piece toggle
 - `/bales/[slug]` — Bale specification dossier with live Air DDP (8–12d) vs Sea-Truck DDP (20–35d) landed `$/pc` calculator, flat-laid US/EU sizing distribution, mandatory WhatsApp checkout, and 200 kg+ bulk upgrade strip
-- `/bulk` — 200 kg+ bulk wholesale tiers, 100% trial bale credit ledger, and direct bulk inquiry form
+- `/bulk` — 200 kg+ bulk wholesale tiers, illustrative trial credit subject to manual verification, and direct bulk inquiry form
 - `/guide` — Measured US/EU flat-lay sizing tables (pit-to-pit & waist), grading rules, and Air vs Sea-Truck DDP customs guide
 - `/approve/[token]` — Exclusive anti-chargeback pre-shipment inspection video sign-off portal recording UTC timestamp, buyer IP, and User-Agent into D1 (`demo-lot-260408` available for preview)
 - `/admin` — Minimalist operations console protected by Cloudflare Zero Trust Access for stock/price edits, order inspection status, direct-to-R2 presigned video uploads, and bulk inquiries
@@ -56,7 +56,15 @@ No external cloud credentials are required to run locally or build the Worker bu
 pnpm lint
 pnpm typecheck
 pnpm build:worker
-pnpm exec wrangler deploy --dry-run
+pnpm exec wrangler deploy --dry-run --outdir .wrangler/check
+node tests/order-flow.mjs .wrangler/check/worker.js
 ```
 
 Use `pnpm preview` to rebuild and test locally under `workerd`.
+
+## Read-only public preview
+
+Build with `NEXT_PUBLIC_READ_ONLY_PREVIEW=true NEXT_PUBLIC_SITE_URL=https://preview.realismthriftglobal.com pnpm build:worker`.
+Use the bundled dry-run worker.js alongside deploy/preview.mjs as the main module, with static assets served first.
+Bind only PREVIEW_DB (isolated D1 initialized with 0000_initial.sql and seed.sql), ASSETS and the preview Worker self-reference.
+No live credentials, R2, admin, payments or write routes. Leave both opt-in flags off outside local tests.

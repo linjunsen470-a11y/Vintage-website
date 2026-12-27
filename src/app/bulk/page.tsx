@@ -85,7 +85,7 @@ export default function BulkPage() {
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="stamp-seal">200 kg+ Export Desk</span>
                   <span className="font-measurement text-xs text-ink-muted">
-                    100% Trial Bale Credit (Up to $350)
+                    Trial credit up to $350 after verification
                   </span>
                 </div>
                 <h1 className="mt-4 font-serif text-4xl font-medium text-ink sm:text-5xl">
@@ -213,15 +213,15 @@ export default function BulkPage() {
                   <span className="font-measurement text-xs font-semibold text-ink">
                     SAMPLE CREDIT LEDGER
                   </span>
-                  <span className="stamp-seal">100% Credited</span>
+                  <span className="stamp-seal">Example</span>
                 </div>
 
                 <h2 className="mt-4 font-serif text-2xl font-medium text-ink">
-                  How your trial bale credit deducts on invoice
+                  How a verified trial credit works
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-ink-muted">
                   First-time wholesale buyers who start with a 15–20 kg trial
-                  bale receive 100% of their trial bale value (up to $350) back
+                  bale may qualify for up to $350 in verified trial credit
                   on their first 200 kg+ order within 90 days.
                 </p>
 

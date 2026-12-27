@@ -483,7 +483,8 @@ export function AdminConsoleClient({
 
   const handleSaveProduct = async (slug: string) => {
     const draft = productDrafts[slug];
-    if (!draft) return;
+    const original = products.find((product) => product.slug === slug);
+    if (!draft || !original) return;
 
     setProductDrafts((prev) => ({
       ...prev,
@@ -496,11 +497,14 @@ export function AdminConsoleClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           slug,
-          stockCount: Number.parseInt(draft.stockCount, 10),
-          exFactoryUsd: Number(draft.exFactoryUsd),
-          airDdpUsd: Number(draft.airDdpUsd),
-          seaDdpUsd: Number(draft.seaDdpUsd),
-          active: draft.active,
+          ...(draft.stockCount !== String(original.stockCount) && {
+            stockCount: draft.stockCount.trim() ? Number(draft.stockCount) : null,
+            expectedStockCount: original.stockCount,
+          }),
+          ...(Number(draft.exFactoryUsd) !== original.exFactoryUsd && { exFactoryUsd: Number(draft.exFactoryUsd) }),
+          ...(Number(draft.airDdpUsd) !== original.airDdpUsd && { airDdpUsd: Number(draft.airDdpUsd) }),
+          ...(Number(draft.seaDdpUsd) !== original.seaDdpUsd && { seaDdpUsd: Number(draft.seaDdpUsd) }),
+          ...(draft.active !== original.active && { active: draft.active }),
         }),
       });
       const data = (await res.json()) as {
@@ -1563,9 +1567,9 @@ export function AdminConsoleClient({
                       </h2>
                       <Badge variant="forest">{inq.targetWeightKg} kg</Badge>
                       <Badge variant="default">{inq.categoryFocus}</Badge>
-                      {inq.estimatedCreditUsd > 0 ? (
+                      {inq.priorTrialOrderNumber ? (
                         <Badge variant="stamp">
-                          Trial Credit {formatUsd(inq.estimatedCreditUsd, 0)}
+                          Verify trial credit
                         </Badge>
                       ) : null}
                     </div>

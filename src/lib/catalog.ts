@@ -67,6 +67,7 @@ export interface UnboxingEvidenceClip {
 export const WHATSAPP_FACTORY_NUMBER = "8613800138000";
 
 export function buildWhatsAppUrl(message: string): string {
+  if (process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true") return "#preview";
   return `https://wa.me/${WHATSAPP_FACTORY_NUMBER}?text=${encodeURIComponent(message)}`;
 }
 
@@ -121,9 +122,9 @@ export function calculateDdpPricing(
   const airSavingsWithSeaUsd = Math.max(0, (airUnitTotal - seaUnitTotal) * safeQty);
 
   const trialCreditEligibleUsd =
-    product.tier === "trial" || product.tier === "style"
+    product.tier === "trial"
       ? Math.min(subtotalUsd, 350)
-      : Math.min(subtotalUsd, 500);
+      : 0;
 
   return {
     method,
@@ -211,7 +212,7 @@ export const INITIAL_BALE_CATALOG: BaleProduct[] = [
     highlights: [
       "Zero thin poly-blend promotional blanks — hand-pulled for dense ribbing and boxy drape",
       "Sorted strictly by flat-laid chest width (pit-to-pit), ignoring shrunken or Asian neck tags",
-      "100% of trial bale value (up to $350) credits toward your first 200 kg+ bulk shipment",
+      "Up to $350 toward your first 200 kg+ order after trial verification",
     ],
     inspectionNotes:
       "Every hoodie is laid flat, checked for zipper/cuff integrity, pit-to-pit measured, and filmed before strapping.",
@@ -456,7 +457,7 @@ export const INITIAL_BALE_CATALOG: BaleProduct[] = [
     highlights: [
       "Lowest cash outlay to test both hoodie and trouser lines in one Air DDP parcel",
       "Ships with full flat-measurement tally sheet clipped inside the bale",
-      "Full bale price credited back on your first 200 kg+ bulk container/pallet order",
+      "Ask about verified trial credit of up to $350 on your first 200 kg+ order",
     ],
     inspectionNotes:
       "Packed 50% heavyweight pullover/zip hoodies and 50% double-knee/90s denim trousers by weight.",

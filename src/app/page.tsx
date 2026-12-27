@@ -85,9 +85,9 @@ const TRIAL_TO_BULK_STEPS = [
   },
   {
     step: "03",
-    title: "Credit 100% toward 200 kg+ bulk",
+    title: "Request trial credit on 200 kg+ orders",
     metric: "Up to $350 deducted on invoice",
-    body: "Ready to scale into pallet or container volume? Quote your trial order number on your first 200 kg+ bulk shipment and we credit 100% of your trial bale value (up to $350) straight off the invoice.",
+    body: "Ready to scale into pallet or container volume? Quote your trial order number on your first 200 kg+ bulk shipment and we’ll verify eligibility for up to $350 in credit.",
   },
 ];
 
@@ -440,7 +440,7 @@ export default async function HomePage() {
             <div className="flex flex-col justify-between gap-4 border-b border-rule pb-6 md:flex-row md:items-end">
               <div className="max-w-2xl">
                 <h2 className="font-serif text-3xl font-medium text-ink sm:text-4xl">
-                  Test one 15–20 kg trial bale, then credit 100% toward bulk
+                  Test one 15–20 kg trial bale, then request bulk credit
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-base">
                   We built a low-risk path from first sample to container
@@ -453,7 +453,7 @@ export default async function HomePage() {
                   href="/bulk"
                   className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-forest bg-forest px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-forest-hover"
                 >
-                  Claim trial credit on 200 kg+ bulk
+                  Request trial credit on 200 kg+ bulk
                 </Link>
                 <Link
                   href="/bales?tier=trial"

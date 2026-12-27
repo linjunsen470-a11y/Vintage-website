@@ -9,7 +9,7 @@ import type {
   BulkInquiryRequestBody,
   BulkInquiryResponseBody,
 } from "@/lib/api-types";
-import { buildWhatsAppUrl, formatUsd } from "@/lib/catalog";
+import { buildWhatsAppUrl } from "@/lib/catalog";
 
 interface FormValues {
   contactName: string;
@@ -113,6 +113,7 @@ function getTierSummary(weightRaw: string): string {
 }
 
 export function BulkInquiryForm() {
+  const preview = process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true";
   const formRef = React.useRef<HTMLFormElement>(null);
   const headingId = React.useId();
   const countryListId = React.useId();
@@ -292,11 +293,9 @@ export function BulkInquiryForm() {
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-ink-muted">Estimated trial credit</dt>
+            <dt className="text-xs text-ink-muted">Trial credit</dt>
             <dd className="mt-1 font-measurement text-sm font-semibold text-forest">
-              {confirmation.estimatedCreditUsd > 0
-                ? `${formatUsd(confirmation.estimatedCreditUsd)} credited on invoice`
-                : "Up to $350 eligible with trial order"}
+              Up to $350, subject to order verification
             </dd>
           </div>
           <div>
@@ -756,16 +755,15 @@ export function BulkInquiryForm() {
 
         <div className="flex flex-col gap-3 border-t border-rule pt-5 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-ink-muted">
-            Direct Guangzhou export team response within 1 business day. No
-            payment collected here.
+            {preview ? "Please do not enter personal information." : "Our Guangzhou team replies within one business day. No payment is collected here."}
           </p>
           <Button
             type="submit"
             size="lg"
-            disabled={isSubmitting}
+            disabled={preview || isSubmitting}
             className="w-full sm:w-auto"
           >
-            {isSubmitting ? "Submitting quote request..." : "Request 200 kg+ quote"}
+            {preview ? "Preview only — inquiries disabled" : isSubmitting ? "Submitting quote request..." : "Request 200 kg+ quote"}
           </Button>
         </div>
       </div>

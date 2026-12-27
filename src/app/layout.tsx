@@ -64,6 +64,11 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
+        {process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true" && (
+          <p id="preview" className="bg-forest p-2 text-center text-sm text-paper">
+            Sample catalog · Orders, inquiries and messaging are disabled in this preview.
+          </p>
+        )}
         {children}
       </body>
     </html>

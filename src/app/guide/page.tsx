@@ -174,7 +174,7 @@ const BUYER_FAQS = [
   },
   {
     q: "How does the 200 kg+ trial bale credit work?",
-    a: "Purchase any 15–20 kg trial bale to verify our grading and sizing firsthand. When you place your first 200 kg+ bulk order within 90 days, enter your trial order number on the bulk inquiry form and we deduct 100% of your trial bale value (up to $350) straight from your bulk invoice.",
+    a: "Purchase any 15–20 kg trial bale to verify our grading and sizing firsthand. When you place your first 200 kg+ bulk order within 90 days, enter your trial order number on the bulk inquiry form and we’ll verify your trial purchase for credit of up to $350.",
   },
 ];
 

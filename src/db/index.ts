@@ -702,7 +702,7 @@ async function getLatestApprovalForOrderD1(
               approved_user_agent, created_at
        FROM video_approvals
        WHERE order_id = ?
-       ORDER BY created_at DESC, rowid DESC`
+       ORDER BY rowid DESC`
     )
     .bind(orderId)
     .all();
@@ -719,6 +719,8 @@ export async function listProducts(options?: {
   tier?: string;
   includeInactive?: boolean;
 }): Promise<{ items: BaleProduct[]; storageMode: StorageMode }> {
+  // A sold-out bale cannot trigger checkout. Reclaim expired holds before public reads.
+  if (!options?.includeInactive) await releaseExpiredPendingOrders();
   const ctx = await requireStorage();
 
   if (ctx.kind === "d1") {
@@ -762,6 +764,8 @@ export async function getProductBySlug(
   slug: string,
   options?: { includeInactive?: boolean }
 ): Promise<{ item: BaleProduct | null; storageMode: StorageMode }> {
+  // A sold-out bale cannot trigger checkout. Reclaim expired holds before public reads.
+  if (!options?.includeInactive) await releaseExpiredPendingOrders();
   const ctx = await requireStorage();
 
   if (ctx.kind === "d1") {
@@ -810,6 +814,7 @@ export interface UpsertProductInput {
   airDdpUsd?: number;
   seaDdpUsd?: number;
   stockCount?: number;
+  expectedStockCount?: number;
   eraRange?: string;
   fabricSpec?: string;
   heroImage?: string;
@@ -825,6 +830,13 @@ export async function upsertProduct(
   const { item: existing } = await getProductBySlug(input.slug, {
     includeInactive: true,
   });
+  const stockConflict = () => new DomainError(
+    409, "STOCK_CHANGED", "Stock changed. Refresh the inventory before editing it."
+  );
+  if (existing && input.stockCount !== undefined &&
+      input.expectedStockCount !== existing.stockCount) {
+    throw stockConflict();
+  }
   const catalogTemplate =
     existing ??
     INITIAL_BALE_CATALOG.find((p) => p.slug === input.slug) ??
@@ -889,38 +901,39 @@ export async function upsertProduct(
   } satisfies ProductMetadata);
 
   if (ctx.kind === "d1") {
-    const existingRows = await ctx.db
-      .select({ id: schema.products.id })
-      .from(schema.products)
-      .where(eq(schema.products.slug, merged.slug))
-      .limit(1);
-
-    if (existingRows.length > 0) {
-      await ctx.db
+    if (existing) {
+      const [updated] = await ctx.db
         .update(schema.products)
         .set({
-          skuCode: merged.skuCode,
-          title: merged.title,
-          subtitle: merged.subtitle,
-          category: merged.category,
-          tier: merged.tier,
-          weightKg: merged.weightKg,
-          pieceCountMin: merged.pieceCountMin,
-          pieceCountMax: merged.pieceCountMax,
-          grade: merged.grade,
-          exFactoryUsd: merged.exFactoryUsd,
-          airDdpUsd: merged.airDdpUsd,
-          seaDdpUsd: merged.seaDdpUsd,
-          stockCount: merged.stockCount,
-          eraRange: merged.eraRange,
-          fabricSpec: merged.fabricSpec,
-          heroImage: merged.heroImage,
-          metadataJson,
-          featured: merged.featured,
-          active: activeFlag,
+          skuCode: input.skuCode,
+          title: input.title,
+          subtitle: input.subtitle,
+          category: input.category,
+          tier: input.tier,
+          weightKg: input.weightKg,
+          pieceCountMin: input.pieceCountMin,
+          pieceCountMax: input.pieceCountMax,
+          grade: input.grade,
+          exFactoryUsd: input.exFactoryUsd,
+          airDdpUsd: input.airDdpUsd,
+          seaDdpUsd: input.seaDdpUsd,
+          stockCount: input.stockCount,
+          eraRange: input.eraRange,
+          fabricSpec: input.fabricSpec,
+          heroImage: input.heroImage,
+          featured: input.featured,
+          active: input.active,
           updatedAt: now,
         })
-        .where(eq(schema.products.slug, merged.slug));
+        .where(and(
+          eq(schema.products.slug, merged.slug),
+          input.stockCount === undefined
+            ? undefined
+            : eq(schema.products.stockCount, existing.stockCount)
+        ))
+        .returning();
+      if (!updated) throw stockConflict();
+      return { item: mapProductRowToBaleProduct(updated), storageMode: "d1" };
     } else {
       await ctx.db.insert(schema.products).values({
         id: merged.id,
@@ -1306,7 +1319,7 @@ export async function listOrdersWithApprovals(): Promise<{
                 lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip,
                 approved_user_agent, created_at
          FROM video_approvals
-         ORDER BY created_at ASC, rowid ASC`
+         ORDER BY rowid ASC`
       )
       .all();
 
@@ -2023,7 +2036,6 @@ export async function attachInspectionVideo(
 
     // Unapproved paid order (paid_awaiting_video or video_ready)
     const effectiveKey = providedKey ?? currentApproval?.r2ObjectKey ?? null;
-    const isAttachingNewVideo = providedKey !== null;
 
     if (effectiveKey) {
       const r2Check = await verifyInspectionVideoInR2(
@@ -2058,84 +2070,42 @@ export async function attachInspectionVideo(
       ? "video_ready"
       : "paid_awaiting_video";
 
-    if (currentApproval) {
-      const batchRes = await ctx.d1.batch([
-        ctx.d1
-          .prepare(
-            `UPDATE video_approvals
-             SET r2_object_key = ?,
-                 lot_scale_weight_kg = ?,
-                 piece_count_verified = ?,
-                 video_notes = ?,
-                 video_poster_url = ?
-             WHERE id = ? AND approved_at IS NULL`
-          )
-          .bind(
-            effectiveKey,
-            nextWeight,
-            nextPieces,
-            nextNotes,
-            nextPoster,
-            currentApproval.id
-          ),
-        ctx.d1
-          .prepare(
-            `UPDATE orders
-             SET status = ?, updated_at = ?
-             WHERE id = ? AND status IN ('paid_awaiting_video', 'video_ready')`
-          )
-          .bind(nextOrderStatus, now, input.orderId),
-      ]);
-
-      if (
-        (batchRes[0]?.meta?.changes ?? 0) !== 1 ||
-        (batchRes[1]?.meta?.changes ?? 0) !== 1
-      ) {
-        throw new DomainError(
-          409,
-          "APPROVAL_LOCKED",
-          "Order approval state changed concurrently; refresh before editing."
-        );
-      }
-    } else {
-      const newApprovalId = `appr-${crypto.randomUUID()}`;
-      const newToken = generateApprovalToken();
-      const batchRes = await ctx.d1.batch([
-        ctx.d1
-          .prepare(
-            `INSERT INTO video_approvals (
-               id, order_id, token, r2_object_key, video_poster_url, video_notes,
-               lot_scale_weight_kg, piece_count_verified, approved_at, approved_ip,
-               approved_user_agent, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`
-          )
-          .bind(
-            newApprovalId,
-            input.orderId,
-            newToken,
-            effectiveKey,
-            nextPoster,
-            nextNotes,
-            nextWeight,
-            nextPieces,
-            now
-          ),
-        ctx.d1
-          .prepare(
-            `UPDATE orders
-             SET status = ?, updated_at = ?
-             WHERE id = ? AND status IN ('paid_awaiting_video', 'video_ready')`
-          )
-          .bind(nextOrderStatus, now, input.orderId),
-      ]);
-
-      if ((batchRes[1]?.meta?.changes ?? 0) !== 1) {
-        throw new DomainError(
-          409,
-          "CONCURRENT_STATUS_CHANGE",
-          "Order status changed concurrently; refresh and retry."
-        );
-      }
+    // Once published, each edit gets a distinct link. Only the latest row can sign.
+    const publishRevision = Boolean(currentApproval?.r2ObjectKey);
+    const revisionId = publishRevision || !currentApproval
+      ? `appr-${crypto.randomUUID()}` : currentApproval.id;
+    const latestId = `SELECT id FROM video_approvals
+                      WHERE order_id = ? ORDER BY rowid DESC LIMIT 1`;
+    const writable = `SELECT 1 FROM orders WHERE id = ?
+                      AND status IN ('paid_awaiting_video', 'video_ready')`;
+    const writeEvidence = currentApproval && !publishRevision
+      ? ctx.d1.prepare(
+          `UPDATE video_approvals SET r2_object_key = ?, lot_scale_weight_kg = ?,
+             piece_count_verified = ?, video_notes = ?, video_poster_url = ?
+           WHERE id = ? AND approved_at IS NULL AND r2_object_key IS NULL
+             AND EXISTS (${writable})`
+        ).bind(effectiveKey, nextWeight, nextPieces, nextNotes, nextPoster,
+               revisionId, input.orderId)
+      : ctx.d1.prepare(
+          `INSERT INTO video_approvals (
+             id, order_id, token, r2_object_key, video_poster_url, video_notes,
+             lot_scale_weight_kg, piece_count_verified, created_at
+           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+             WHERE EXISTS (${writable}) AND (${latestId}) IS ?`
+        ).bind(revisionId, input.orderId, generateApprovalToken(), effectiveKey,
+               nextPoster, nextNotes, nextWeight, nextPieces, now, input.orderId,
+               input.orderId, currentApproval?.id ?? null);
+    const results = await ctx.d1.batch([
+      writeEvidence,
+      ctx.d1.prepare(
+        `UPDATE orders SET status = ?, updated_at = ?
+         WHERE id = ? AND (${latestId}) = ?
+           AND status IN ('paid_awaiting_video', 'video_ready')
+           AND EXISTS (SELECT 1 FROM video_approvals WHERE id = ? AND r2_object_key IS ?)`
+      ).bind(nextOrderStatus, now, input.orderId, input.orderId, revisionId, revisionId, effectiveKey),
+    ]);
+    if (results.some((result) => result.meta?.changes !== 1)) {
+      throw new DomainError(409, "APPROVAL_CONFLICT", "Refresh before editing this inspection.");
     }
 
     const [updatedOrder] = await ctx.db
@@ -2153,9 +2123,7 @@ export async function attachInspectionVideo(
         ? mapOrderRowsToComposite(updatedOrder, latest, count)
         : null,
       videoReady: shouldBeVideoReady,
-      shouldNotifyReady:
-        shouldBeVideoReady &&
-        (isAttachingNewVideo || orderStatus !== "video_ready"),
+      shouldNotifyReady: shouldBeVideoReady,
       replacedApprovedRecord: false,
       storageMode: "d1",
     };
@@ -2267,7 +2235,7 @@ export async function attachInspectionVideo(
   }
 
   const effectiveKey = providedKey ?? currentApproval?.r2ObjectKey ?? null;
-  const isAttachingNewVideo = providedKey !== null;
+
   if (effectiveKey) {
     const r2Check = await verifyInspectionVideoInR2(
       ctx.env.MEDIA,
@@ -2279,17 +2247,20 @@ export async function attachInspectionVideo(
     }
   }
 
-  if (!currentApproval) {
+  if (entry.order.status !== orderStatus || entry.approvals.at(-1) !== (currentApproval ?? undefined)) {
+    throw new DomainError(409, "APPROVAL_CONFLICT", "Refresh before editing this inspection.");
+  }
+  if (!currentApproval || currentApproval.r2ObjectKey) {
     const token = generateApprovalToken();
     const created: VideoApprovalRecord = {
       id: `appr-${crypto.randomUUID()}`,
       token,
       r2ObjectKey: effectiveKey,
       videoPosterUrl:
-        input.videoPosterUrl ?? "/images/inspection-video-still.jpg",
-      videoNotes: input.videoNotes ?? null,
-      lotScaleWeightKg: input.lotScaleWeightKg ?? null,
-      pieceCountVerified: input.pieceCountVerified ?? null,
+        input.videoPosterUrl ?? currentApproval?.videoPosterUrl ?? "/images/inspection-video-still.jpg",
+      videoNotes: input.videoNotes === undefined ? currentApproval?.videoNotes ?? null : input.videoNotes,
+      lotScaleWeightKg: input.lotScaleWeightKg ?? currentApproval?.lotScaleWeightKg ?? null,
+      pieceCountVerified: input.pieceCountVerified ?? currentApproval?.pieceCountVerified ?? null,
       approvedAt: null,
       approvedIp: null,
       approvedUserAgent: null,
@@ -2320,9 +2291,7 @@ export async function attachInspectionVideo(
   return {
     order: toOrderWithApproval(entry),
     videoReady: shouldBeVideoReady,
-    shouldNotifyReady:
-      shouldBeVideoReady &&
-      (isAttachingNewVideo || orderStatus !== "video_ready"),
+    shouldNotifyReady: shouldBeVideoReady,
     replacedApprovedRecord: false,
     storageMode: "fallback",
   };
@@ -2507,6 +2476,14 @@ export async function recordVideoApproval(input: {
       createdAt: approvalRow.createdAt,
     };
 
+    if (latest?.id !== approvalRow.id) {
+      throw new DomainError(
+        409,
+        "APPROVAL_SUPERSEDED",
+        "This inspection link has been superseded by a newer video upload. Open the latest link sent to your WhatsApp or email."
+      );
+    }
+
     if (approvalRow.approvedAt) {
       const existingComposite = mapOrderRowsToComposite(
         orderRow,
@@ -2519,14 +2496,6 @@ export async function recordVideoApproval(input: {
         alreadyApproved: true,
         storageMode: "d1",
       };
-    }
-
-    if (latest?.id !== approvalRow.id) {
-      throw new DomainError(
-        409,
-        "APPROVAL_SUPERSEDED",
-        "This inspection link has been superseded by a newer video upload. Open the latest link sent to your WhatsApp or email."
-      );
     }
 
     if (orderRow.status !== "video_ready") {
@@ -2566,6 +2535,7 @@ export async function recordVideoApproval(input: {
            SET approved_at = ?, approved_ip = ?, approved_user_agent = ?
            WHERE id = ?
              AND approved_at IS NULL
+             AND id = (SELECT id FROM video_approvals WHERE order_id = ? ORDER BY rowid DESC LIMIT 1)
              AND r2_object_key IS NOT NULL
              AND trim(r2_object_key) != ''
              AND EXISTS (
@@ -2574,7 +2544,7 @@ export async function recordVideoApproval(input: {
                  AND o.status = 'video_ready'
              )`
         )
-        .bind(now, input.ip, input.userAgent, approvalRow.id),
+        .bind(now, input.ip, input.userAgent, approvalRow.id, orderRow.id),
       ctx.d1
         .prepare(
           `UPDATE orders
@@ -2697,15 +2667,6 @@ export async function recordVideoApproval(input: {
     };
   }
 
-  if (matched.approvedAt) {
-    return {
-      approval: buildApprovalPayload(toOrderWithApproval(entry), matched),
-      orderEmail: entry.order.buyerEmail,
-      alreadyApproved: true,
-      storageMode: "fallback",
-    };
-  }
-
   const latest = entry.approvals[entry.approvals.length - 1];
   if (latest?.id !== matched.id) {
     throw new DomainError(
@@ -2713,6 +2674,15 @@ export async function recordVideoApproval(input: {
       "APPROVAL_SUPERSEDED",
       "This inspection link has been superseded by a newer video upload."
     );
+  }
+
+  if (matched.approvedAt) {
+    return {
+      approval: buildApprovalPayload(toOrderWithApproval(entry), matched),
+      orderEmail: entry.order.buyerEmail,
+      alreadyApproved: true,
+      storageMode: "fallback",
+    };
   }
 
   if (entry.order.status !== "video_ready") {
@@ -2744,6 +2714,9 @@ export async function recordVideoApproval(input: {
     throw new DomainError(409, "R2_VIDEO_MISSING", r2Check.reason);
   }
 
+  if (entry.approvals.at(-1) !== matched || entry.order.status !== "video_ready") {
+    throw new DomainError(409, "APPROVAL_CONFLICT", "Open the latest inspection link.");
+  }
   matched.approvedAt = now;
   matched.approvedIp = input.ip;
   matched.approvedUserAgent = input.userAgent;
