@@ -68,7 +68,7 @@ export default {
         method: "POST",
         headers,
         body: request.body,
-        redirect: "error",
+        redirect: "manual",
       });
       return reply(response.body, "application/json", response.status);
     }
