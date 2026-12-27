@@ -13,6 +13,7 @@ export interface CheckoutRequestBody {
   quantity: number;
   shippingMethod: ShippingMethod;
   destinationRegion: DestinationRegion;
+  destinationCountry?: string;
   expectedTotalUsd?: number;
   buyerName: string;
   buyerEmail: string;
@@ -40,6 +41,8 @@ export interface CheckoutResponseBody {
   approvalToken: string;
   approvalUrl: string;
   paymentRedirectUrl: string;
+  gatewayActionUrl?: string;
+  gatewayFormFields?: Record<string, string>;
   emailSent: boolean;
   storageMode: "d1" | "fallback";
 }

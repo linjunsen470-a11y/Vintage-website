@@ -37,9 +37,11 @@ interface AppCloudflareBindings {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   PAYMENT_PROVIDER?: string;
+  OCEANPAYMENT_ENV?: string;
   OCEANPAYMENT_ACCOUNT?: string;
   OCEANPAYMENT_TERMINAL?: string;
   OCEANPAYMENT_SECURE_CODE?: string;
+  OCEANPAYMENT_METHODS?: string;
   OCEANPAYMENT_API_URL?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
@@ -89,9 +91,11 @@ export interface RuntimeEnv {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   PAYMENT_PROVIDER?: "mock" | "oceanpayment";
+  OCEANPAYMENT_ENV: "sandbox" | "production";
   OCEANPAYMENT_ACCOUNT?: string;
   OCEANPAYMENT_TERMINAL?: string;
   OCEANPAYMENT_SECURE_CODE?: string;
+  OCEANPAYMENT_METHODS: string;
   OCEANPAYMENT_API_URL: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
@@ -257,6 +261,14 @@ export async function getCfEnv(): Promise<RuntimeEnv> {
       ? ttlParsed
       : 60;
 
+  const oceanpaymentEnvRaw = readStringVar(cfEnv, "OCEANPAYMENT_ENV");
+  const oceanpaymentEnv: "sandbox" | "production" =
+    oceanpaymentEnvRaw === "production" ? "production" : "sandbox";
+  const defaultOceanpaymentUrl =
+    oceanpaymentEnv === "sandbox"
+      ? "https://test-secure.oceanpayment.com/gateway/service/test"
+      : "https://secure.oceanpayment.com/gateway/service/pay";
+
   return {
     DB: cfEnv?.DB,
     MEDIA: cfEnv?.MEDIA,
@@ -276,12 +288,14 @@ export async function getCfEnv(): Promise<RuntimeEnv> {
     R2_ACCESS_KEY_ID: readStringVar(cfEnv, "R2_ACCESS_KEY_ID"),
     R2_SECRET_ACCESS_KEY: readStringVar(cfEnv, "R2_SECRET_ACCESS_KEY"),
     PAYMENT_PROVIDER: paymentProvider,
+    OCEANPAYMENT_ENV: oceanpaymentEnv,
     OCEANPAYMENT_ACCOUNT: readStringVar(cfEnv, "OCEANPAYMENT_ACCOUNT"),
     OCEANPAYMENT_TERMINAL: readStringVar(cfEnv, "OCEANPAYMENT_TERMINAL"),
     OCEANPAYMENT_SECURE_CODE: readStringVar(cfEnv, "OCEANPAYMENT_SECURE_CODE"),
+    OCEANPAYMENT_METHODS:
+      readStringVar(cfEnv, "OCEANPAYMENT_METHODS") ?? "Credit Card",
     OCEANPAYMENT_API_URL:
-      readStringVar(cfEnv, "OCEANPAYMENT_API_URL") ??
-      "https://secure.oceanpayment.com/gateway/service/pay",
+      readStringVar(cfEnv, "OCEANPAYMENT_API_URL") ?? defaultOceanpaymentUrl,
     CF_ACCESS_TEAM_DOMAIN: readStringVar(cfEnv, "CF_ACCESS_TEAM_DOMAIN"),
     CF_ACCESS_AUD: readStringVar(cfEnv, "CF_ACCESS_AUD"),
     ALLOW_LOCAL_DEV_BYPASS: readStringVar(cfEnv, "ALLOW_LOCAL_DEV_BYPASS"),

@@ -52,6 +52,11 @@ export async function POST(request: Request) {
   const quantity = Number(body.quantity ?? 1);
   const shippingMethod = body.shippingMethod as ShippingMethod;
   const destinationRegion = body.destinationRegion as DestinationRegion;
+  const destinationCountryRaw = body.destinationCountry?.trim().toUpperCase();
+  const destinationCountry =
+    destinationCountryRaw && /^[A-Z]{2}$/.test(destinationCountryRaw)
+      ? destinationCountryRaw
+      : undefined;
   const buyerName = body.buyerName?.trim() ?? "";
   const buyerEmail = body.buyerEmail?.trim() ?? "";
   const buyerWhatsapp = body.buyerWhatsapp?.trim() ?? "";
@@ -216,6 +221,7 @@ export async function POST(request: Request) {
       buyerWhatsapp,
       shippingAddress,
       destinationRegion,
+      destinationCountry,
       approvalToken,
       siteUrl,
     });
@@ -278,6 +284,8 @@ export async function POST(request: Request) {
       approvalToken,
       approvalUrl: approvalPath,
       paymentRedirectUrl: session.paymentRedirectUrl,
+      gatewayActionUrl: session.gatewayActionUrl,
+      gatewayFormFields: session.gatewayFormFields,
       emailSent: emailResult.sent,
       storageMode,
     };
