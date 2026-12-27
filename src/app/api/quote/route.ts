@@ -8,7 +8,8 @@ import {
 } from "@/lib/market-pricing";
 import {
   fetchVendureDeliveryQuote,
-  isVendureBackendEnabled,
+  isValidVendureShopApiUrl,
+  isVendureBackendSelected,
 } from "@/lib/vendure/client";
 
 interface QuoteRequestItem {
@@ -75,40 +76,58 @@ export async function POST(request: Request) {
 
   const market = getMarketByCountry(countryCode);
 
+  const allowDevBypass = env?.ALLOW_LOCAL_DEV_BYPASS === "true";
+
   if (
-    isVendureBackendEnabled({
+    isVendureBackendSelected({
       commerceBackend: env?.COMMERCE_BACKEND,
       shopApiUrl: env?.VENDURE_SHOP_API_URL,
-    }) &&
-    env?.VENDURE_SHOP_API_URL
+      allowInsecureHttp: allowDevBypass,
+    })
   ) {
-    try {
-      const vendureQuote = await fetchVendureDeliveryQuote({
-        shopApiUrl: env.VENDURE_SHOP_API_URL,
-        zone: market.zone,
-        countryCode: market.code,
-        postalCode,
-        speed,
-        items: resolvedItems,
-      });
-      return NextResponse.json({
-        source: "vendure",
-        quote: vendureQuote,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Vendure quote request failed.";
-      console.error("[/api/quote] Vendure Shop API error:", message);
-      const allowFallback = env?.ALLOW_LOCAL_DEV_BYPASS === "true";
-      if (!allowFallback) {
+    const shopApiUrl = env?.VENDURE_SHOP_API_URL?.trim();
+    if (!isValidVendureShopApiUrl(shopApiUrl, allowDevBypass)) {
+      console.error(
+        "[/api/quote] COMMERCE_BACKEND=vendure is enabled but VENDURE_SHOP_API_URL is missing or not a valid HTTPS URL."
+      );
+      if (!allowDevBypass) {
         return NextResponse.json(
           {
             error:
-              "Live commerce quote service is temporarily unavailable. Please retry before placing an order.",
+              "Commerce quote backend is misconfigured (missing valid HTTPS VENDURE_SHOP_API_URL).",
             source: "vendure",
           },
-          { status: 502 }
+          { status: 503 }
         );
+      }
+    } else if (shopApiUrl) {
+      try {
+        const vendureQuote = await fetchVendureDeliveryQuote({
+          shopApiUrl,
+          zone: market.zone,
+          countryCode: market.code,
+          postalCode,
+          speed,
+          items: resolvedItems,
+        });
+        return NextResponse.json({
+          source: "vendure",
+          quote: vendureQuote,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Vendure quote request failed.";
+        console.error("[/api/quote] Vendure Shop API error:", message);
+        if (!allowDevBypass) {
+          return NextResponse.json(
+            {
+              error:
+                "Live commerce quote service is temporarily unavailable. Please retry before placing an order.",
+              source: "vendure",
+            },
+            { status: 502 }
+          );
+        }
       }
     }
   }

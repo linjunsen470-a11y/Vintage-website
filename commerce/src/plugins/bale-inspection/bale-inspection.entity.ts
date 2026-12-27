@@ -13,7 +13,7 @@ export const INSPECTION_CONSENT_TEXT =
   "I have reviewed the inspection video for my order and approve the shown bale for shipment. This confirmation does not affect my statutory consumer rights.";
 
 @Entity("bale_inspection_record")
-@Index(["orderId", "orderLineId", "videoVersion"])
+@Index(["orderId", "orderLineId", "videoVersion"], { unique: true })
 @Index(["tokenHash"], { unique: true })
 export class BaleInspectionRecord extends VendureEntity {
   constructor(input?: DeepPartial<BaleInspectionRecord>) {

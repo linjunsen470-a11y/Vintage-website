@@ -216,16 +216,21 @@ export class BaleInspectionService {
       );
     }
 
-    const coveredQuantity = Math.floor(
-      input.coveredQuantity ?? line.quantity
-    );
+    const coveredQuantity =
+      input.coveredQuantity !== undefined
+        ? Math.floor(input.coveredQuantity)
+        : line.quantity === 1
+          ? 1
+          : Number.NaN;
     if (
       !Number.isInteger(coveredQuantity) ||
       coveredQuantity < 1 ||
       coveredQuantity > line.quantity
     ) {
       throw new Error(
-        `coveredQuantity (${coveredQuantity}) must be between 1 and line quantity (${line.quantity}).`
+        line.quantity > 1 && input.coveredQuantity === undefined
+          ? `Order line ${line.id} has quantity ${line.quantity}; explicitly specify coveredQuantity (1–${line.quantity}) verified on the video.`
+          : `coveredQuantity (${coveredQuantity}) must be between 1 and line quantity (${line.quantity}).`
       );
     }
 
@@ -246,50 +251,60 @@ export class BaleInspectionService {
       );
     }
 
-    const repo = this.connection.getRepository(ctx, BaleInspectionRecord);
-    const existing = await repo.find({
-      where: { orderId: String(order.id), orderLineId: String(line.id) },
-      order: { videoVersion: "DESC" },
+    return this.connection.withTransaction(ctx, async (txCtx) => {
+      const repo = this.connection.getRepository(txCtx, BaleInspectionRecord);
+      // Serialize overlapping video replacements for the same order line
+      await repo.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        `bale-inspection:${String(order.id)}:${String(line.id)}`,
+      ]);
+
+      const existing = await repo.find({
+        where: { orderId: String(order.id), orderLineId: String(line.id) },
+        order: { videoVersion: "DESC" },
+      });
+
+      const nextVersion = (existing[0]?.videoVersion ?? 0) + 1;
+      if (existing.length > 0) {
+        await repo
+          .createQueryBuilder()
+          .update(BaleInspectionRecord)
+          .set({ status: "superseded" })
+          .where(
+            "orderId = :orderId AND orderLineId = :orderLineId AND status != :superseded",
+            {
+              orderId: String(order.id),
+              orderLineId: String(line.id),
+              superseded: "superseded",
+            }
+          )
+          .execute();
+      }
+
+      const approvalToken = generateSecureToken();
+      const record = repo.create({
+        orderId: String(order.id),
+        orderCode: order.code,
+        orderLineId: String(line.id),
+        skuCode: line.productVariant?.sku ?? input.skuCode,
+        coveredQuantity,
+        videoVersion: nextVersion,
+        tokenHash: sha256Hex(approvalToken),
+        r2ObjectKey: input.r2ObjectKey,
+        videoSha256: input.videoSha256 ?? null,
+        scaleWeightKg: input.scaleWeightKg ?? null,
+        verifiedPieceCount: input.verifiedPieceCount ?? null,
+        warehouseNotes: input.warehouseNotes ?? null,
+        status: "awaiting_approval",
+        approvedAt: null,
+        approvedIp: null,
+        approvedUserAgent: null,
+        consentCopyVersion: null,
+        disputeNotes: null,
+      });
+
+      const saved = await repo.save(record);
+      return { record: saved, approvalToken };
     });
-
-    const nextVersion = (existing[0]?.videoVersion ?? 0) + 1;
-    if (existing.length > 0) {
-      await repo
-        .createQueryBuilder()
-        .update(BaleInspectionRecord)
-        .set({ status: "superseded" })
-        .where("orderId = :orderId AND orderLineId = :orderLineId AND status != :superseded", {
-          orderId: String(order.id),
-          orderLineId: String(line.id),
-          superseded: "superseded",
-        })
-        .execute();
-    }
-
-    const approvalToken = generateSecureToken();
-    const record = repo.create({
-      orderId: String(order.id),
-      orderCode: order.code,
-      orderLineId: String(line.id),
-      skuCode: line.productVariant?.sku ?? input.skuCode,
-      coveredQuantity,
-      videoVersion: nextVersion,
-      tokenHash: sha256Hex(approvalToken),
-      r2ObjectKey: input.r2ObjectKey,
-      videoSha256: input.videoSha256 ?? null,
-      scaleWeightKg: input.scaleWeightKg ?? null,
-      verifiedPieceCount: input.verifiedPieceCount ?? null,
-      warehouseNotes: input.warehouseNotes ?? null,
-      status: "awaiting_approval",
-      approvedAt: null,
-      approvedIp: null,
-      approvedUserAgent: null,
-      consentCopyVersion: null,
-      disputeNotes: null,
-    });
-
-    const saved = await repo.save(record);
-    return { record: saved, approvalToken };
   }
 
   async findByToken(

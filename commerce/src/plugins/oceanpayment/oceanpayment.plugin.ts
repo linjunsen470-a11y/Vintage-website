@@ -132,25 +132,55 @@ class OceanpaymentWebhookController {
 
     // Oceanpayment payment_status: "1" = success, "0" = failed, "-1" = pending review
     if (payload.payment_status === "1") {
-      // Idempotency: if this exact payment or order payment is already Settled with matching amount, ack cleanly
-      const alreadySettled = order.payments?.find(
-        (p) =>
-          p.state === "Settled" &&
-          p.amount === receivedAmountMinor &&
-          (p.transactionId === gatewayPaymentId ||
-            p.transactionId === `OP-${order.code}`)
+      if (!gatewayPaymentId) {
+        res.status(400).send("Missing payment_id for successful Oceanpayment notification.");
+        return;
+      }
+
+      const merchantRef = `OP-${order.code}`;
+
+      // Idempotency & conflict detection on already-settled payment
+      const settledMatch = order.payments?.find(
+        (p) => p.state === "Settled" && p.transactionId === merchantRef
       );
-      if (alreadySettled) {
+      if (settledMatch) {
+        const existingGatewayId = (
+          settledMatch.metadata as Record<string, unknown> | undefined
+        )?.gatewayPaymentId;
+        if (
+          existingGatewayId &&
+          existingGatewayId !== gatewayPaymentId
+        ) {
+          Logger.error(
+            `Conflicting Oceanpayment payment_id for already-settled order ${orderNumber}: existing=${String(existingGatewayId)}, received=${gatewayPaymentId}`,
+            "OceanpaymentPlugin"
+          );
+          res.status(409).send("Conflicting gateway payment_id for settled order.");
+          return;
+        }
+        if (settledMatch.amount !== receivedAmountMinor) {
+          res.status(422).send("Settled amount mismatch.");
+          return;
+        }
         res.type("text/plain").status(200).send("receive-ok");
         return;
       }
 
-      const targetPayment = order.payments?.find(
-        (p) =>
+      // Match Authorized payment by stable merchantRef (preserved across failed settlement retries)
+      // or previously recorded gatewayPaymentId in metadata
+      const targetPayment = order.payments?.find((p) => {
+        const metaGatewayId = (
+          p.metadata as Record<string, unknown> | undefined
+        )?.gatewayPaymentId;
+        const matchesRef =
+          p.transactionId === merchantRef ||
+          metaGatewayId === gatewayPaymentId;
+        return (
           p.state === "Authorized" &&
-          p.transactionId === `OP-${order.code}` &&
+          matchesRef &&
           p.amount === receivedAmountMinor
-      );
+        );
+      });
       if (!targetPayment) {
         Logger.error(
           `No matching Authorized payment for order ${orderNumber} (amount=${receivedAmountMinor} ${orderCurrency})`,
@@ -160,20 +190,30 @@ class OceanpaymentWebhookController {
         return;
       }
 
+      const priorGatewayId = (
+        targetPayment.metadata as Record<string, unknown> | undefined
+      )?.gatewayPaymentId;
+      if (priorGatewayId && priorGatewayId !== gatewayPaymentId) {
+        Logger.error(
+          `Conflicting Oceanpayment payment_id on Authorized payment for order ${orderNumber}: existing=${String(priorGatewayId)}, received=${gatewayPaymentId}`,
+          "OceanpaymentPlugin"
+        );
+        res.status(409).send("Conflicting gateway payment_id.");
+        return;
+      }
+
       try {
         const paymentRepo = this.connection.getRepository(ctx, Payment);
+        // Preserve stable transactionId (OP-<orderCode>) so retries remain resolvable if settlePayment fails
         targetPayment.metadata = {
           ...(targetPayment.metadata ?? {}),
           webhookVerified: true,
-          gatewayPaymentId: gatewayPaymentId || targetPayment.transactionId,
+          gatewayPaymentId,
           verifiedAmountMinor: receivedAmountMinor,
           verifiedCurrency: orderCurrency,
           verifiedTerminal: payloadTerminal,
           verifiedAt: new Date().toISOString(),
         };
-        if (gatewayPaymentId) {
-          targetPayment.transactionId = gatewayPaymentId;
-        }
         await paymentRepo.save(targetPayment);
 
         const settled = await this.orderService.settlePayment(

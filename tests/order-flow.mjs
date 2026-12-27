@@ -115,3 +115,28 @@ try {
 } finally {
   await worker.dispose();
 }
+// Verify COMMERCE_BACKEND=vendure with missing VENDURE_SHOP_API_URL fails closed (HTTP 503) in prod mode
+const misconfiguredWorker = new Miniflare(convertV4MiniflareOptions({
+  modules: true, modulesRoot: dirname(resolve(process.argv[2])), scriptPath: resolve(process.argv[2]), compatibilityDate: '2026-12-01',
+  compatibilityFlags: ['nodejs_compat'], outboundService: () => new Response(null, {status: 403}),
+  d1Databases: ['DB'], r2Buckets: ['MEDIA'],
+  bindings: { ALLOW_LOCAL_DEV_BYPASS: 'false', COMMERCE_BACKEND: 'vendure' },
+}));
+try {
+  const db2 = await misconfiguredWorker.getD1Database('DB');
+  for (const file of ['0000_initial', 'seed']) {
+    const sql = readFileSync('drizzle/' + file + '.sql', 'utf8').replace(/^--.*$/gm, '');
+    for (const statement of sql.split(/;\s*\n/).filter(s => s.trim())) {
+      await db2.prepare(statement.trim()).run();
+    }
+  }
+  const resp = await misconfiguredWorker.dispatchFetch('http://localhost/api/quote', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ countryCode: 'US', postalCode: '02108', speed: 'standard', items: [{ slug: 'heavyweight-90s-hoodies-trial-18kg', quantity: 1 }] }),
+  });
+  assert.equal(resp.status, 503, 'Expected 503 when COMMERCE_BACKEND=vendure lacks VENDURE_SHOP_API_URL');
+  console.log('PASS vendure-missing-url-503');
+} finally {
+  await misconfiguredWorker.dispose();
+}

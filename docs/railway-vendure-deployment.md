@@ -23,6 +23,7 @@ This guide explains how to deploy the `commerce/` Vendure + PostgreSQL backend o
 4. **Create `commerce-worker` Service**:
    - **Root Directory**: `commerce`
    - **Start Command**: `node dist/index-worker.js`
+   - **Healthcheck**: Disable / clear `/health` on `commerce-worker` (only `commerce-api` exposes an HTTP server; the worker process has no HTTP listener).
    - Do **not** attach a public domain.
 5. **Configure Shared Variables** (copy from `commerce/.env.example`):
    - Link `DATABASE_URL` from the Railway PostgreSQL service (`${{Postgres.DATABASE_URL}}`) and set `DATABASE_SSL=true` (`DATABASE_SSL_REJECT_UNAUTHORIZED=true` by default).
@@ -31,15 +32,19 @@ This guide explains how to deploy the `commerce/` Vendure + PostgreSQL backend o
    - Set Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `WAREHOUSE_NOTIFY_EMAIL`).
    - Keep `OCEANPAYMENT_ENABLED=false` and `OCEANPAYMENT_REFUNDS_ENABLED=false` until merchant onboarding and sandbox webhook reconciliation succeed; leave `OCEANPAYMENT_API_URL` unset so `OCEANPAYMENT_ENV` selects the matching endpoint automatically.
    - Set `US_SALES_TAX_NEXUS_STATES` only for US states where you have registered sales tax nexus (empty = `$0` US sales tax collected).
-6. **Run Initial Schema & Seed** (one-time on a fresh staging/dev database via Railway CLI; use versioned TypeORM migrations in production):
+6. **Run Initial Migration & Seed** (in order, one-time against the empty Railway PostgreSQL database; never enable `DB_SYNCHRONIZE` in production):
    ```sh
-   ALLOW_SCHEMA_SYNC=true pnpm run seed
+   node dist/migrate.js
+   node dist/seed/seed-bales.js
    ```
-   This initializes:
-   - **US Channel (`USD`, `pricesIncludeTax: false`)** — Pre-tax prices; sales tax collected only in configured nexus states.
-   - **UK Channel (`GBP`, `pricesIncludeTax: true`)** — 20% UK VAT included in displayed prices.
-   - **EU Channel (`EUR`, `pricesIncludeTax: true`)** — Local VAT included across all 27 EU member states.
-   - All **12 vintage hoodie & trouser bales** with separated base prices (freight excluded to prevent double-charging).
+   - `node dist/migrate.js` applies the versioned TypeORM migrations bundled in `dist/migrations/` (`InitialVendureSchema` + future migrations).
+   - `node dist/seed/seed-bales.js` is idempotent and initializes:
+     - **US Channel (default, `USD`, `pricesIncludeTax: false`)** — Pre-tax prices; sales tax collected only in configured nexus states.
+     - **UK Channel (`realismthrift-uk`, `GBP`, `pricesIncludeTax: true`)** — 20% UK VAT included in displayed prices.
+     - **EU Channel (`realismthrift-eu`, `EUR`, `pricesIncludeTax: true`)** — Local VAT included across all 27 EU member states.
+     - All **12 vintage hoodie & trouser bales** assigned across all 3 channels with separated base prices and local GBP/EUR VAT-inclusive variant prices.
+     - **Standard Delivery** & **Express Delivery** shipping methods assigned to all 3 channels.
+     - Environment-safe payment methods (`dummy-payment` in local dev only; never enabled in production; `oceanpayment-hosted` disabled by default until `OCEANPAYMENT_ENABLED=true`).
 7. **Connect the Cloudflare Workers Storefront (Phase 1 Scope)**:
-   - Setting `COMMERCE_BACKEND=vendure` and `VENDURE_SHOP_API_URL=https://api.realismthriftglobal.com/shop-api` switches `POST /api/quote` to Railway Vendure (failing closed with HTTP `502` if Vendure is unreachable in production).
-   - Submittable checkout (`POST /api/checkout`), orders, and pre-shipment approval (`/approve/[token]`) remain on the existing Cloudflare D1 USD pipeline until Phase 2–4 cutover so displayed totals and charged amounts stay 100% consistent.
+   - Setting `COMMERCE_BACKEND=vendure` requires a valid HTTPS `VENDURE_SHOP_API_URL=https://api.realismthriftglobal.com/shop-api` (missing/invalid URL fails closed with HTTP `503`, and upstream outages fail closed with HTTP `502`).
+   - Phase 1 delegates `POST /api/quote` to Railway Vendure; submittable checkout (`POST /api/checkout`), orders, and pre-shipment approval (`/approve/[token]`) remain on the existing Cloudflare D1 USD pipeline until Phase 2–4 cutover so displayed totals and charged amounts stay 100% consistent.

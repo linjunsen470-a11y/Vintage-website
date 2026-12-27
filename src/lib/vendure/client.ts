@@ -7,12 +7,33 @@ import type {
 export interface VendureClientConfig {
   shopApiUrl?: string;
   commerceBackend?: string;
+  allowInsecureHttp?: boolean;
+}
+
+export function isVendureBackendSelected(config?: VendureClientConfig): boolean {
+  return (config?.commerceBackend ?? "").trim().toLowerCase() === "vendure";
+}
+
+export function isValidVendureShopApiUrl(
+  rawUrl: string | undefined,
+  allowInsecureHttp = false
+): boolean {
+  const url = (rawUrl ?? "").trim();
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:") return true;
+    return allowInsecureHttp && parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 export function isVendureBackendEnabled(config?: VendureClientConfig): boolean {
-  const backend = (config?.commerceBackend ?? "").trim().toLowerCase();
-  const url = (config?.shopApiUrl ?? "").trim();
-  return backend === "vendure" && /^https?:\/\//i.test(url);
+  return (
+    isVendureBackendSelected(config) &&
+    isValidVendureShopApiUrl(config?.shopApiUrl, config?.allowInsecureHttp)
+  );
 }
 
 export function getVendureChannelToken(zone: MarketZone): string | undefined {

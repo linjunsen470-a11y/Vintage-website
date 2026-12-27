@@ -1,26 +1,38 @@
 import "reflect-metadata";
 import {
+  Channel,
   ChannelService,
   CountryService,
   CurrencyCode,
   LanguageCode,
+  PaymentMethodService,
   ProductService,
+  ProductVariant,
   ProductVariantService,
   RequestContextService,
+  ShippingMethodService,
+  StockLocationService,
   TaxCategoryService,
   TaxRateService,
+  TransactionalConnection,
+  User,
   ZoneService,
   bootstrapWorker,
+  manualFulfillmentHandler,
 } from "@vendure/core";
-import { SUPPORTED_MARKETS } from "../plugins/zip-freight-tax/rates-and-rules";
+import {
+  SUPPORTED_MARKETS,
+  convertUsdCents,
+  getFxRatesFromEnv,
+} from "../plugins/zip-freight-tax/rates-and-rules";
 import { config } from "../vendure-config";
 
 /**
  * Separated base product prices (freight removed so forwarder ZIP shipping is never double-charged).
  * Markets:
- * - US channel: USD, pricesIncludeTax = false (pre-tax)
- * - UK channel: GBP, pricesIncludeTax = true (20% UK VAT included)
- * - EU channel: EUR, pricesIncludeTax = true (local EU VAT included)
+ * - US channel (default): USD, pricesIncludeTax = false (pre-tax)
+ * - UK channel (realismthrift-uk): GBP, pricesIncludeTax = true (20% UK VAT included)
+ * - EU channel (realismthrift-eu): EUR, pricesIncludeTax = true (EU baseline 20% VAT included)
  */
 const INITIAL_BALES = [
   { sku: "RTG-HD-18A", slug: "heavyweight-90s-hoodies-trial-18kg", title: "90s Heavyweight Pullover Hoodies (18 kg)", weightKg: 18, minPcs: 28, maxPcs: 34, grade: "Cream / Grade A", baseUsdCents: 21000, stock: 14 },
@@ -36,6 +48,16 @@ const INITIAL_BALES = [
   { sku: "RTG-TR-45WK", slug: "carhartt-style-work-trousers-standard-45kg", title: "Heavy Canvas & Duck Work Trousers (45 kg)", weightKg: 45, minPcs: 54, maxPcs: 66, grade: "Grade A/B", baseUsdCents: 46000, stock: 5 },
   { sku: "RTG-TR-45DN", slug: "relaxed-vintage-denim-standard-45kg", title: "Relaxed & Carpenter Vintage Denim (45 kg)", weightKg: 45, minPcs: 58, maxPcs: 70, grade: "Grade A", baseUsdCents: 42500, stock: 8 },
 ];
+
+function computeVatInclMinor(
+  baseUsdCents: number,
+  currency: "GBP" | "EUR",
+  vatRatePercent: number
+): number {
+  const fx = getFxRatesFromEnv();
+  const baseMinor = convertUsdCents(baseUsdCents, currency, fx, true);
+  return Math.round((baseMinor * (1 + vatRatePercent / 100)) / 100) * 100;
+}
 
 async function seed() {
   const isProd =
@@ -53,8 +75,7 @@ async function seed() {
   });
 
   const ctxService = app.get(RequestContextService);
-  const ctx = await ctxService.create({ apiType: "admin" });
-
+  const connection = app.get(TransactionalConnection);
   const countryService = app.get(CountryService);
   const zoneService = app.get(ZoneService);
   const taxCategoryService = app.get(TaxCategoryService);
@@ -62,6 +83,22 @@ async function seed() {
   const channelService = app.get(ChannelService);
   const productService = app.get(ProductService);
   const variantService = app.get(ProductVariantService);
+  const shippingMethodService = app.get(ShippingMethodService);
+  const paymentMethodService = app.get(PaymentMethodService);
+
+  const superadminIdentifier =
+    config.authOptions?.superadminCredentials?.identifier || "superadmin";
+  const superadminUser = await connection.rawConnection
+    .getRepository(User)
+    .findOneOrFail({
+      where: { identifier: superadminIdentifier },
+      relations: ["roles", "roles.channels"],
+    });
+
+  let ctx = await ctxService.create({
+    apiType: "admin",
+    user: superadminUser,
+  });
 
   // 1. Ensure all 29 US/UK/EU countries exist
   const existingCountries = await countryService.findAll(ctx, { take: 300 });
@@ -143,9 +180,20 @@ async function seed() {
     currency: CurrencyCode;
     zoneId: string;
     pricesIncludeTax: boolean;
-  }) => {
-    if (existingChannels.items.some((c) => c.code === params.code)) return;
-    await channelService.create(ctx, {
+  }): Promise<Channel> => {
+    const found = existingChannels.items.find((c) => c.code === params.code);
+    if (found) {
+      await channelService.update(ctx, {
+        id: found.id,
+        defaultCurrencyCode: params.currency,
+        availableCurrencyCodes: [params.currency],
+        pricesIncludeTax: params.pricesIncludeTax,
+        defaultTaxZoneId: params.zoneId,
+        defaultShippingZoneId: params.zoneId,
+      });
+      return channelService.getChannelFromToken(params.token);
+    }
+    const created = await channelService.create(ctx, {
       code: params.code,
       token: params.token,
       defaultLanguageCode: LanguageCode.en,
@@ -156,9 +204,13 @@ async function seed() {
       defaultTaxZoneId: params.zoneId,
       defaultShippingZoneId: params.zoneId,
     });
+    if (!("id" in created)) {
+      throw new Error(`Failed to create channel ${params.code}: ${JSON.stringify(created)}`);
+    }
+    return channelService.getChannelFromToken(params.token);
   };
 
-  await ensureMarketChannel({
+  const ukChannel = await ensureMarketChannel({
     code: "uk-storefront",
     token: "realismthrift-uk",
     currency: CurrencyCode.GBP,
@@ -166,7 +218,7 @@ async function seed() {
     pricesIncludeTax: true,
   });
 
-  await ensureMarketChannel({
+  const euChannel = await ensureMarketChannel({
     code: "eu-storefront",
     token: "realismthrift-eu",
     currency: CurrencyCode.EUR,
@@ -174,51 +226,261 @@ async function seed() {
     pricesIncludeTax: true,
   });
 
-  // 5. Idempotently seed the 12 vintage bales
-  const existingProducts = await productService.findAll(ctx, { take: 100 });
-  const existingSlugs = new Set<string>(
-    existingProducts.items.map((p) => String(p.slug))
+  // CRITICAL: Reload superadminUser (now holding roles on UK & EU channels) and refresh
+  // RequestContexts AFTER updating defaultTaxZone/defaultShippingZone so
+  // ProductPriceApplicator and channel assignment permissions succeed on first run!
+  const refreshedSuperadmin = await connection.rawConnection
+    .getRepository(User)
+    .findOneOrFail({
+      where: { identifier: superadminIdentifier },
+      relations: ["roles", "roles.channels"],
+    });
+  const refreshedDefaultChannel = await channelService.getDefaultChannel();
+  ctx = await ctxService.create({
+    apiType: "admin",
+    user: refreshedSuperadmin,
+    channelOrToken: refreshedDefaultChannel,
+  });
+  const ukCtx = await ctxService.create({
+    apiType: "admin",
+    user: refreshedSuperadmin,
+    channelOrToken: ukChannel,
+  });
+  const euCtx = await ctxService.create({
+    apiType: "admin",
+    user: refreshedSuperadmin,
+    channelOrToken: euChannel,
+  });
+
+  // 5. Idempotently seed & repair all 12 vintage bales across US, UK, and EU channels
+  const existingProducts = await productService.findAll(ctx, { take: 200 });
+  const productBySlug = new Map(
+    existingProducts.items.map((p) => [String(p.slug), p])
   );
+  const variantRepo = connection.getRepository(ctx, ProductVariant);
+
+  const allProductIds: Array<string | number> = [];
+  const allVariantIds: Array<string | number> = [];
+  const ukVariantPriceUpdates: Array<{ id: string | number; price: number }> = [];
+  const euVariantPriceUpdates: Array<{ id: string | number; price: number }> = [];
 
   for (const bale of INITIAL_BALES) {
-    if (existingSlugs.has(bale.slug)) continue;
-    const product = await productService.create(ctx, {
-      enabled: true,
-      translations: [
+    let product = productBySlug.get(bale.slug);
+    if (!product) {
+      product = await productService.create(ctx, {
+        enabled: true,
+        translations: [
+          {
+            languageCode: LanguageCode.en,
+            name: bale.title,
+            slug: bale.slug,
+            description: `${bale.weightKg} kg graded vintage bale (${bale.minPcs}–${bale.maxPcs} est. pieces, ${bale.grade}). Filmed at our Guangzhou warehouse for your approval before shipping.`,
+          },
+        ],
+      });
+      productBySlug.set(bale.slug, product);
+    }
+    allProductIds.push(product.id);
+
+    let variant = await variantRepo.findOne({
+      where: { sku: bale.sku },
+    });
+    if (!variant) {
+      const createdVariants = await variantService.create(ctx, [
         {
-          languageCode: LanguageCode.en,
-          name: bale.title,
-          slug: bale.slug,
-          description: `${bale.weightKg} kg graded vintage bale (${bale.minPcs}–${bale.maxPcs} est. pieces, ${bale.grade}). Filmed at our Guangzhou warehouse for your approval before shipping.`,
+          productId: product.id,
+          sku: bale.sku,
+          price: bale.baseUsdCents,
+          stockOnHand: bale.stock,
+          taxCategoryId: standardTaxCat.id,
+          translations: [{ languageCode: LanguageCode.en, name: bale.title }],
+          customFields: {
+            weightKg: bale.weightKg,
+            pieceCountMin: bale.minPcs,
+            pieceCountMax: bale.maxPcs,
+            grade: bale.grade,
+            hsCode: "6309.00",
+            countryOfOrigin: "Mixed / Verified per lot",
+            customsDescription: "Sorted secondhand vintage garments",
+          },
+        },
+      ]);
+      variant = createdVariants[0];
+    }
+
+    allVariantIds.push(variant.id);
+    ukVariantPriceUpdates.push({
+      id: variant.id,
+      price: computeVatInclMinor(bale.baseUsdCents, "GBP", 20),
+    });
+    euVariantPriceUpdates.push({
+      id: variant.id,
+      price: computeVatInclMinor(bale.baseUsdCents, "EUR", 20),
+    });
+  }
+
+  // Assign all stock locations, 12 products, and 12 variants to UK & EU channels, then set GBP/EUR VAT-inclusive prices
+  const stockLocationService = app.get(StockLocationService);
+  const stockLocations = await stockLocationService.findAll(ctx);
+  const stockLocationIds = stockLocations.items.map((loc) => loc.id);
+
+  for (const marketChannel of [ukChannel, euChannel]) {
+    if (stockLocationIds.length > 0) {
+      await stockLocationService.assignStockLocationsToChannel(ctx, {
+        stockLocationIds,
+        channelId: marketChannel.id,
+      });
+    }
+    await productService.assignProductsToChannel(ctx, {
+      productIds: allProductIds,
+      channelId: marketChannel.id,
+    });
+    await variantService.assignProductVariantsToChannel(ctx, {
+      productVariantIds: allVariantIds,
+      channelId: marketChannel.id,
+      priceFactor: 1,
+    });
+  }
+
+  await variantService.update(ukCtx, ukVariantPriceUpdates);
+  await variantService.update(euCtx, euVariantPriceUpdates);
+
+  // 6. Idempotently seed Standard Delivery & Express Delivery shipping methods across all 3 channels
+  const existingShippingMethods = await shippingMethodService.findAll(ctx, {
+    take: 100,
+  });
+  const ensureShippingMethod = async (params: {
+    code: string;
+    name: string;
+    description: string;
+    speed: "standard" | "express";
+  }) => {
+    let method = existingShippingMethods.items.find(
+      (m) => m.code === params.code
+    );
+    if (!method) {
+      method = await shippingMethodService.create(ctx, {
+        code: params.code,
+        fulfillmentHandler: manualFulfillmentHandler.code,
+        checker: {
+          code: "zip-destination-eligibility-checker",
+          arguments: [],
+        },
+        calculator: {
+          code: "zip-forwarder-shipping-calculator",
+          arguments: [{ name: "speed", value: params.speed }],
+        },
+        translations: [
+          {
+            languageCode: LanguageCode.en,
+            name: params.name,
+            description: params.description,
+          },
+        ],
+      });
+    }
+    for (const marketChannel of [ukChannel, euChannel]) {
+      await shippingMethodService.assignShippingMethodsToChannel(ctx, {
+        shippingMethodIds: [method.id],
+        channelId: marketChannel.id,
+      });
+    }
+  };
+
+  await ensureShippingMethod({
+    code: "standard-delivery",
+    name: "Standard Delivery",
+    description: "Tracked door-to-door delivery in 20–35 days after dispatch.",
+    speed: "standard",
+  });
+
+  await ensureShippingMethod({
+    code: "express-delivery",
+    name: "Express Delivery",
+    description:
+      "Tracked priority door-to-door delivery in 8–12 business days after dispatch.",
+    speed: "express",
+  });
+
+  // 7. Idempotently seed Payment Methods:
+  //    - Non-production: enable Dummy Payment for local verification across all 3 channels
+  //    - Production: NEVER enable Dummy Payment; Oceanpayment remains disabled unless OCEANPAYMENT_ENABLED=true
+  const existingPaymentMethods = await paymentMethodService.findAll(ctx, {
+    take: 100,
+  });
+  const ensurePaymentMethod = async (params: {
+    code: string;
+    name: string;
+    description: string;
+    enabled: boolean;
+    handlerCode: string;
+    handlerArgs: Array<{ name: string; value: string }>;
+  }) => {
+    let pm = existingPaymentMethods.items.find((p) => p.code === params.code);
+    if (!pm) {
+      pm = await paymentMethodService.create(ctx, {
+        code: params.code,
+        enabled: params.enabled,
+        handler: {
+          code: params.handlerCode,
+          arguments: params.handlerArgs,
+        },
+        translations: [
+          {
+            languageCode: LanguageCode.en,
+            name: params.name,
+            description: params.description,
+          },
+        ],
+      });
+    }
+    for (const marketChannel of [ukChannel, euChannel]) {
+      await paymentMethodService.assignPaymentMethodsToChannel(ctx, {
+        paymentMethodIds: [pm.id],
+        channelId: marketChannel.id,
+      });
+    }
+  };
+
+  if (!isProd) {
+    await ensurePaymentMethod({
+      code: "dummy-payment",
+      name: "Test Payment (Local Dev Only)",
+      description: "Simulated payment for local development and QA orders.",
+      enabled: true,
+      handlerCode: "dummy-payment-handler",
+      handlerArgs: [{ name: "automaticSettle", value: "true" }],
+    });
+  }
+
+  const hasOceanpaymentHandler =
+    !isProd || process.env.OCEANPAYMENT_ENABLED === "true";
+  if (hasOceanpaymentHandler) {
+    await ensurePaymentMethod({
+      code: "oceanpayment-hosted",
+      name: "Oceanpayment Hosted Checkout",
+      description:
+        "Hosted card & express wallet checkout via Oceanpayment (disabled until live credentials verified).",
+      enabled: process.env.OCEANPAYMENT_ENABLED === "true",
+      handlerCode: "oceanpayment-hosted",
+      handlerArgs: [
+        {
+          name: "methods",
+          value: process.env.OCEANPAYMENT_METHODS || "Credit Card",
         },
       ],
     });
-    await variantService.create(ctx, [
-      {
-        productId: product.id,
-        sku: bale.sku,
-        price: bale.baseUsdCents,
-        stockOnHand: bale.stock,
-        taxCategoryId: standardTaxCat.id,
-        translations: [{ languageCode: LanguageCode.en, name: bale.title }],
-        customFields: {
-          weightKg: bale.weightKg,
-          pieceCountMin: bale.minPcs,
-          pieceCountMax: bale.maxPcs,
-          grade: bale.grade,
-          hsCode: "6309.00",
-          countryOfOrigin: "Mixed / Verified per lot",
-          customsDescription: "Sorted secondhand vintage garments",
-        },
-      },
-    ]);
   }
 
-  console.log("Seeded RealismThrift Global markets (US pre-tax, UK/EU VAT-inclusive) and 12 vintage bales.");
+  console.log(
+    `[seed] Seeded 29 markets, 3 channels (US USD pre-tax, UK GBP VAT-incl, EU EUR VAT-incl), ${INITIAL_BALES.length} bales across all channels, Standard/Express delivery, and environment-appropriate payment methods.`
+  );
   await app.close();
 }
 
-seed().catch((err) => {
-  console.error("Vendure seed failed:", err);
-  process.exit(1);
-});
+seed()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error("[seed] Failed:", err);
+    process.exit(1);
+  });
