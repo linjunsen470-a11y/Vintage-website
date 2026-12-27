@@ -1,6 +1,6 @@
 /* eslint-disable @next/next/no-img-element, @next/next/no-html-link-for-pages */
 import { ShoppingBag, UserRound, LockKeyhole, Video } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import {
   INITIAL_BALE_CATALOG as seed,
@@ -90,7 +90,14 @@ const label = (p: BaleProduct) => (
 );
 function Shop({ add }: { add: (p: BaleProduct) => void }) {
   const active = products.find((p) => path === "/bales/" + p.slug);
-  const [filters, setFilters] = useState(() => new URLSearchParams(params));
+  const [filters, setFilters] = useState(() => {
+    const selected = new URLSearchParams();
+    for (const name of ["category", "weight", "grade", "sort"]) {
+      const value = params.get(name);
+      if (value) selected.set(name, value);
+    }
+    return selected;
+  });
   function change(name: string, value: string) {
     const next = new URLSearchParams(filters);
     if (value) next.set(name, value);
@@ -247,7 +254,8 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
         <p role="status">
           {shown.length
             ? shown.length +
-              " packs · USD per pack · Shipping and tax estimated at checkout"
+              (shown.length === 1 ? " pack" : " packs") +
+              " · USD per pack · Shipping and tax estimated at checkout"
             : "No matching packs. Clear filters to see all sizes."}
         </p>
         <div className="grid">
@@ -547,7 +555,10 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
 
   const [declined, setDeclined] = useState(false);
   const [result, setResult] = useState<{ key: string; quote?: Quote }>();
-  const lines = products.filter((p) => cart[p.skuCode] > 0);
+  const lines = useMemo(
+    () => products.filter((p) => cart[p.skuCode] > 0),
+    [cart],
+  );
   const local = calculateMarketQuote({
     countryCode: market.code,
     postalCode: zip,
@@ -563,7 +574,6 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   const key = q.toString();
   const valid =
     local.postal.valid && lines.length > 0 && /^[a-z0-9 -]{2,12}$/i.test(zip);
-  const signature = JSON.stringify(lines.map((p) => p.skuCode));
   useEffect(() => {
     if (!valid) return;
     const controller = new AbortController();
@@ -579,12 +589,8 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
         const quote = await r.json();
         if (
           !(quote.grandTotalMinor > 0) ||
-          !JSON.parse(signature).every((sku: string, i: number) =>
-            matches(
-              products.find((p) => p.skuCode === sku)!,
-              quote.specs?.[i],
-            ),
-          )
+          quote.specs?.length !== lines.length ||
+          !lines.every((p, i) => matches(p, quote.specs[i]))
         )
           throw Error();
         if (!controller.signal.aborted) setResult({ key, quote });
@@ -596,7 +602,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [valid, key, signature]);
+  }, [valid, key, lines]);
   const ready = valid && result?.key === key;
   const quote = (ready && result.quote) || local;
   const price = (n: number) => money(n, quote.currency);

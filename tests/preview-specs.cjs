@@ -18,11 +18,15 @@ const base = process.argv[2] || "https://preview.realismthriftglobal.com";
       await page.locator(".grid article").first().waitFor();
       assert.equal(await page.locator(".grid article").count(), 12);
       await page.getByRole("link", { name: "hoodies", exact: true }).click();
-      await page.getByLabel("Weight", { exact: true }).selectOption("18");
       await page
-        .getByLabel("Condition", { exact: true })
+        .getByRole("combobox", { name: "Weight", exact: true })
+        .selectOption("18");
+      await page
+        .getByRole("combobox", { name: "Condition", exact: true })
         .selectOption("Grade A");
-      await page.getByLabel("Sort by").selectOption("price");
+      await page
+        .getByRole("combobox", { name: "Sort by" })
+        .selectOption("price");
       await fits();
       assert.equal(await page.locator(".grid article").count(), 1);
       const avg = (await page.locator(".unit").innerText()).split(" ")[1];
@@ -33,10 +37,14 @@ const base = process.argv[2] || "https://preview.realismthriftglobal.com";
       await page.getByText("← Collection").click();
       await page.locator(".grid article").first().waitFor();
       assert.equal(
-        await page.getByLabel("Weight", { exact: true }).inputValue(),
+        await page
+          .getByRole("combobox", { name: "Weight", exact: true })
+          .inputValue(),
         "18",
       );
-      await page.getByLabel("Weight", { exact: true }).selectOption("15");
+      await page
+        .getByRole("combobox", { name: "Weight", exact: true })
+        .selectOption("15");
       await page.getByText("No matching packs", { exact: false }).waitFor();
       await page.getByRole("link", { name: "Clear filters" }).click();
       await page.getByText("Compare pack sizes", { exact: false }).click();
