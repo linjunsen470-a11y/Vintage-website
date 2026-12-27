@@ -145,7 +145,9 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   const [country, setCountry] = useState(params.get("country") || "US");
   const market =
     SUPPORTED_MARKETS.find((m) => m.code === country) || SUPPORTED_MARKETS[0];
-  const [zip, setZip] = useState(params.get("zip") || market.postalPlaceholder);
+  const [zip, setZip] = useState(
+    params.get("zip") || market.postalPlaceholder.split(" or ")[0],
+  );
   const [speed, setSpeed] = useState<DeliverySpeed>(
     params.get("ship") === "air_ddp" ? "express" : "standard",
   );
@@ -295,8 +297,9 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
                   onChange={(e) => {
                     setCountry(e.target.value);
                     setZip(
-                      SUPPORTED_MARKETS.find((m) => m.code === e.target.value)!
-                        .postalPlaceholder,
+                      SUPPORTED_MARKETS.find(
+                        (m) => m.code === e.target.value,
+                      )!.postalPlaceholder.split(" or ")[0],
                     );
                   }}
                 >
