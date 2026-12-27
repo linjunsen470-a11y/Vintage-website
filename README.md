@@ -79,7 +79,15 @@ pnpm --dir commerce test
 
 Use `pnpm preview` to rebuild and test locally under `workerd`.
 
-## Read-only public preview
+## Vintage checkout demo on Cloudflare and Railway
+
+The isolated demo is a separate React entry point in `src/preview` using the storefront catalog, market estimator and public images. It replaces the read-only Next preview on the preview hostname only. Production checkout is unchanged.
+
+1. Run `node deploy/build-demo.mjs` with Node 24 and the root dependencies installed. The build checks the Vendure sample seed against the storefront. Publish `.wrangler/demo/worker.mjs` as a module to `realism-thrift-preview` only. Retain existing ASSETS (public/images), PREVIEW_DB and self binding. Never attach live credentials. Set QUOTE_ORIGIN to the HTTPS Railway service origin once available.
+2. On a dedicated Railway staging project use an empty Postgres database. Set the service root to /commerce, config to /commerce/railway.toml, VINTAGE_PREVIEW=true and DATABASE_URL to the private Postgres reference. Use the Docker image command or explicitly run `sh preview.sh`. This migrates and seeds test data on startup and runs Vendure jobs and a GET-only price service in one process. Expose only this service, never a public database or admin API. Verify /health and /quote?country=US&zip=90210&speed=standard&item=RTG-HD-18A:1 before binding the origin.
+3. With Playwright installed and CHROMIUM set to a local Chromium binary, run `node tests/preview-flow.cjs`. Confirm the checkout displays Vendure. Offline mode uses the labeled local estimate. Test rates, stock ceilings and FX are fixtures. Orders, inspection and dispatch are tab-scoped simulations. No card input, customer records, real videos, email or tracking events. The silent inspection example sequences the existing hoodie bale, grading flatlay and inspection still.
+
+### Previous read-only Next preview (rollback)
 
 Build with `NEXT_PUBLIC_READ_ONLY_PREVIEW=true NEXT_PUBLIC_SITE_URL=https://preview.realismthriftglobal.com pnpm build:worker`.
 Use the bundled dry-run worker.js alongside deploy/preview.mjs as the main module, with static assets served first.

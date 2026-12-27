@@ -1,0 +1,112 @@
+import "reflect-metadata";
+import {
+  bootstrapWorker,
+  TransactionalConnection,
+  ProductVariantPrice,
+  CurrencyCode,
+} from "@vendure/core";
+import { createServer } from "node:http";
+import { config } from "./vendure-config";
+import bales from "./seed/preview-bales.json";
+import {
+  calculateBaleDeliveryQuote,
+  SUPPORTED_MARKETS,
+} from "./plugins/zip-freight-tax/rates-and-rules";
+
+async function start() {
+  if (
+    process.env.VINTAGE_PREVIEW !== "true" ||
+    process.env.NODE_ENV !== "production" ||
+    process.env.OCEANPAYMENT_ENABLED === "true"
+  )
+    throw Error("Requires isolated preview");
+  const worker = await bootstrapWorker(config);
+  const repo = worker.app
+    .get(TransactionalConnection)
+    .rawConnection.getRepository(ProductVariantPrice);
+  async function prices() {
+    const rows = await repo.find({
+      where: { currencyCode: CurrencyCode.USD },
+      relations: ["variant"],
+    });
+    return new Map(
+      rows
+        .filter(
+          (r) => r.variant?.enabled && !r.variant.deletedAt && r.price > 0,
+        )
+        .map((r) => [r.variant.sku, r]),
+    );
+  }
+  const initial = await prices();
+  if (!bales.every((b) => initial.get(b.sku)?.price === b.baseUsdCents))
+    throw Error("Check preview seed");
+  await worker.startJobQueue();
+  createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
+    function fail(code: number) {
+      res.statusCode = code;
+      res.end("{}");
+    }
+    try {
+      if (req.method !== "GET") return fail(405);
+      const { pathname, searchParams: q } = new URL(
+        req.url || "/",
+        "http://localhost",
+      );
+      if (pathname === "/health") return res.end('{"ready":true}');
+      if (pathname !== "/quote") return fail(404);
+      const countryCode = q.get("country") || "",
+        postalCode = q.get("zip") || "",
+        speed = q.get("speed");
+      const lines = q.getAll("item");
+      if (
+        !SUPPORTED_MARKETS.some((m) => m.code === countryCode) ||
+        !/^[a-z0-9 -]{2,12}$/i.test(postalCode) ||
+        (speed !== "express" && speed !== "standard") ||
+        !lines.length ||
+        lines.length > bales.length
+      )
+        return fail(400);
+      const seen = new Set<string>();
+      for (const line of lines) {
+        const [sku, n] = line.split(":");
+        const b = bales.find((b) => b.sku === sku);
+        if (
+          !b ||
+          seen.has(sku) ||
+          !/^RTG-[A-Z0-9-]+:[1-9]\d?$/.test(line) ||
+          Number(n) > b.stock
+        )
+          return fail(400);
+        seen.add(sku);
+      }
+      const live = await prices();
+      const items = lines.map((line) => {
+        const [sku, n] = line.split(":");
+        const row = live.get(sku)!;
+        return {
+          quantity: Number(n),
+          baseProductPriceUsdCents: row.price,
+          weightKg: Number(
+            (row.variant.customFields as { weightKg: number }).weightKg,
+          ),
+        };
+      });
+      const quote = calculateBaleDeliveryQuote({
+        items,
+        countryCode,
+        postalCode,
+        speed,
+      });
+      if (!quote.postal.valid || !(quote.grandTotalMinor > 0)) return fail(400);
+      res.end(JSON.stringify(quote));
+    } catch {
+      fail(503);
+    }
+  }).listen(Number(process.env.PORT || 3000), "0.0.0.0");
+}
+start().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});
