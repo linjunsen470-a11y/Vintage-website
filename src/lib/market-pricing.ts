@@ -136,7 +136,9 @@ export function getMarketByCountry(
 export function resolveUsStateFromZip(zipRaw: string): string | null {
   const digits = zipRaw.trim().replace(/\D/g, "");
   if (digits.length < 5) return null;
-  const prefix = Number.parseInt(digits.slice(0, 3), 10);
+  const zip5 = digits.slice(0, 5);
+  if (zip5 === "06390") return "NY"; // Fishers Island, NY
+  const prefix = Number.parseInt(zip5.slice(0, 3), 10);
   if (!Number.isFinite(prefix)) return null;
 
   if (prefix >= 6 && prefix <= 9) return "PR";
@@ -150,7 +152,8 @@ export function resolveUsStateFromZip(zipRaw: string): string | null {
   if (prefix >= 100 && prefix <= 149) return "NY";
   if (prefix >= 150 && prefix <= 196) return "PA";
   if (prefix >= 197 && prefix <= 199) return "DE";
-  if (prefix >= 200 && prefix <= 205) return "DC";
+  if (prefix === 201) return "VA"; // Northern Virginia (Reston/Dulles)
+  if (prefix === 200 || (prefix >= 202 && prefix <= 205)) return "DC";
   if (prefix >= 206 && prefix <= 219) return "MD";
   if (prefix >= 220 && prefix <= 246) return "VA";
   if (prefix >= 247 && prefix <= 268) return "WV";
@@ -177,6 +180,7 @@ export function resolveUsStateFromZip(zipRaw: string): string | null {
   if (prefix >= 680 && prefix <= 693) return "NE";
   if (prefix >= 700 && prefix <= 714) return "LA";
   if (prefix >= 716 && prefix <= 729) return "AR";
+  if (prefix === 733) return "TX"; // Austin, TX IRS/special range
   if (prefix >= 730 && prefix <= 749) return "OK";
   if (prefix >= 750 && prefix <= 799) return "TX";
   if (prefix >= 800 && prefix <= 816) return "CO";
@@ -472,7 +476,7 @@ export function calculateMarketQuote(params: {
     };
   }
 
-  // US: pre-tax display + ZIP-calculated state sales tax estimate
+  // US: pre-tax display; collect sales tax ONLY in registered nexus states
   const stateCode = postal.valid ? postal.stateCode : undefined;
   const nexusSet = new Set(
     (params.usNexusStates ?? [])
@@ -480,15 +484,14 @@ export function calculateMarketQuote(params: {
       .filter(Boolean)
   );
   const stateRate = stateCode ? (US_STATE_SALES_TAX_PERCENT[stateCode] ?? 0) : 0;
-  const collectTax =
-    Boolean(stateCode) && (nexusSet.size === 0 || nexusSet.has(stateCode!));
+  const collectTax = Boolean(stateCode) && nexusSet.has(stateCode!);
   const appliedRate = collectTax ? stateRate : 0;
   const taxAmountMinor = Math.round((productBaseMinor * appliedRate) / 100);
   const grandTotalMinor =
     productBaseMinor + selectedShippingMinor + taxAmountMinor;
 
   const taxLabel = !postal.valid
-    ? "Calculated from ZIP code"
+    ? "Enter ZIP for US tax check"
     : !collectTax
       ? `Estimated tax (${stateCode} · $0 collected)`
       : `Estimated ${stateCode} sales tax (${appliedRate}%)`;

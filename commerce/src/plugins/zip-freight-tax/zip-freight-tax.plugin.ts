@@ -7,7 +7,7 @@ import {
   type SupportedCurrency,
 } from "./rates-and-rules";
 
-const shopSchemaExtension = gql`
+export const zipFreightTaxShopSchemaSdl = `
   input BaleQuoteItemInput {
     weightKg: Float!
     baseProductPriceUsdCents: Int!
@@ -30,12 +30,14 @@ const shopSchemaExtension = gql`
     pricesIncludeTax: Boolean!
     postalValid: Boolean!
     normalizedPostalCode: String!
+    stateCode: String
     postalError: String
     isRemote: Boolean!
     remoteReason: String
     productSubtotalMinor: Int!
     shippingStandardMinor: Int!
     shippingExpressMinor: Int!
+    selectedSpeed: String!
     selectedShippingMinor: Int!
     remoteSurchargeMinor: Int!
     taxRatePercent: Float!
@@ -51,6 +53,8 @@ const shopSchemaExtension = gql`
     quoteBaleDelivery(input: BaleQuoteInput!): BaleDeliveryQuote!
   }
 `;
+
+const shopSchemaExtension = gql(zipFreightTaxShopSchemaSdl);
 
 @Resolver()
 class ZipFreightTaxShopResolver {
@@ -99,12 +103,14 @@ class ZipFreightTaxShopResolver {
       pricesIncludeTax: quote.pricesIncludeTax,
       postalValid: quote.postal.valid,
       normalizedPostalCode: quote.postal.normalizedPostalCode,
+      stateCode: quote.postal.stateCode ?? null,
       postalError: quote.postal.error ?? null,
       isRemote: quote.postal.isRemote,
       remoteReason: quote.postal.remoteReason ?? null,
       productSubtotalMinor: quote.productSubtotalMinor,
       shippingStandardMinor: quote.shippingStandardMinor,
       shippingExpressMinor: quote.shippingExpressMinor,
+      selectedSpeed: quote.selectedSpeed,
       selectedShippingMinor: quote.selectedShippingMinor,
       remoteSurchargeMinor: quote.remoteSurchargeMinor,
       taxRatePercent: quote.taxRatePercent,

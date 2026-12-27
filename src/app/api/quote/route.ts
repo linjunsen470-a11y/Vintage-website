@@ -95,8 +95,21 @@ export async function POST(request: Request) {
         source: "vendure",
         quote: vendureQuote,
       });
-    } catch {
-      // Fall back to deterministic Workers calculation if Railway is still staging
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Vendure quote request failed.";
+      console.error("[/api/quote] Vendure Shop API error:", message);
+      const allowFallback = env?.ALLOW_LOCAL_DEV_BYPASS === "true";
+      if (!allowFallback) {
+        return NextResponse.json(
+          {
+            error:
+              "Live commerce quote service is temporarily unavailable. Please retry before placing an order.",
+            source: "vendure",
+          },
+          { status: 502 }
+        );
+      }
     }
   }
 

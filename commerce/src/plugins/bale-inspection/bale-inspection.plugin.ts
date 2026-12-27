@@ -18,6 +18,7 @@ const shopSchema = gql`
   type BaleInspectionView {
     orderCode: String!
     skuCode: String!
+    coveredQuantity: Int!
     videoVersion: Int!
     status: String!
     scaleWeightKg: Float
@@ -48,6 +49,7 @@ const adminSchema = gql`
   type AttachBaleVideoResult {
     orderCode: String!
     orderLineId: String!
+    coveredQuantity: Int!
     videoVersion: Int!
     status: String!
     approvalToken: String!
@@ -66,6 +68,7 @@ const adminSchema = gql`
       orderLineId: String!
       skuCode: String!
       r2ObjectKey: String!
+      coveredQuantity: Int
       videoSha256: String
       scaleWeightKg: Float
       verifiedPieceCount: Int
@@ -86,6 +89,7 @@ class BaleInspectionShopResolver {
     return {
       orderCode: record.orderCode,
       skuCode: record.skuCode,
+      coveredQuantity: record.coveredQuantity,
       videoVersion: record.videoVersion,
       status: record.status,
       scaleWeightKg: record.scaleWeightKg,
@@ -172,6 +176,7 @@ class BaleInspectionAdminResolver {
     @Args("orderLineId") orderLineId: string,
     @Args("skuCode") skuCode: string,
     @Args("r2ObjectKey") r2ObjectKey: string,
+    @Args("coveredQuantity") coveredQuantity?: number,
     @Args("videoSha256") videoSha256?: string,
     @Args("scaleWeightKg") scaleWeightKg?: number,
     @Args("verifiedPieceCount") verifiedPieceCount?: number,
@@ -185,6 +190,7 @@ class BaleInspectionAdminResolver {
         orderLineId,
         skuCode,
         r2ObjectKey,
+        coveredQuantity,
         videoSha256,
         scaleWeightKg,
         verifiedPieceCount,
@@ -194,6 +200,7 @@ class BaleInspectionAdminResolver {
     return {
       orderCode: record.orderCode,
       orderLineId: record.orderLineId,
+      coveredQuantity: record.coveredQuantity,
       videoVersion: record.videoVersion,
       status: record.status,
       approvalToken,

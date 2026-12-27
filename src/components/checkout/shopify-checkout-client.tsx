@@ -31,6 +31,7 @@ import type {
 import {
   DELIVERY_COUNTRIES,
   type DeliveryCountryOption,
+  REGION_FREIGHT_ADJUSTMENT_USD,
   buildWhatsAppUrl,
   calculateDdpPricing,
   formatUsd,
@@ -43,6 +44,7 @@ import {
   calculateMarketQuote,
   formatCurrencyMinor,
   getMarketByCountry,
+  resolvePostalCode,
   shippingMethodToSpeed,
 } from "@/lib/market-pricing";
 import { saveCheckoutDraft, useCheckoutDraft } from "@/lib/checkout-draft";
@@ -401,25 +403,39 @@ export function ShopifyCheckoutClient({
     destinationRegion,
     effectiveQuantity
   );
-  const selectedSpeed = shippingMethodToSpeed(shippingMethod);
-  const marketQuote = calculateMarketQuote({
-    countryCode: activeCountry.code,
-    postalCode: values.postalCode,
-    speed: selectedSpeed,
-    items: [
-      {
-        weightKg: liveProduct.weightKg,
-        baseProductPriceUsdCents: Math.round(liveProduct.exFactoryUsd * 100),
-        quantity: effectiveQuantity,
-        pieceCountMin: liveProduct.pieceCountMin,
-        pieceCountMax: liveProduct.pieceCountMax,
-      },
-    ],
-  });
-  const expressSavingsMinor = Math.max(
-    0,
-    marketQuote.shippingExpressMinor - marketQuote.shippingStandardMinor
+  const standardCalc = calculateDdpPricing(
+    liveProduct,
+    "sea_truck_ddp",
+    destinationRegion,
+    effectiveQuantity
   );
+  const expressCalc = calculateDdpPricing(
+    liveProduct,
+    "air_ddp",
+    destinationRegion,
+    effectiveQuantity
+  );
+  const regionAdjustmentTotal =
+    REGION_FREIGHT_ADJUSTMENT_USD[destinationRegion] * effectiveQuantity;
+  const baseBaleSubtotalUsd = calc.subtotalUsd - regionAdjustmentTotal;
+  const selectedSpeed = shippingMethodToSpeed(shippingMethod);
+  const postalCheck = resolvePostalCode(activeCountry.code, values.postalCode);
+  const previewMarketQuote = preview
+    ? calculateMarketQuote({
+        countryCode: activeCountry.code,
+        postalCode: values.postalCode,
+        speed: selectedSpeed,
+        items: [
+          {
+            weightKg: liveProduct.weightKg,
+            baseProductPriceUsdCents: Math.round(liveProduct.exFactoryUsd * 100),
+            quantity: effectiveQuantity,
+            pieceCountMin: liveProduct.pieceCountMin,
+            pieceCountMax: liveProduct.pieceCountMax,
+          },
+        ],
+      })
+    : null;
 
   const gatewayBadgeLabel = gatewayStatus.configMismatch
     ? "Gateway Config Mismatch (Blocked)"
@@ -688,13 +704,10 @@ export function ShopifyCheckoutClient({
 
           <div className="text-right">
             <p className="font-measurement text-sm font-semibold text-ink">
-              {formatCurrencyMinor(
-                marketQuote.productSubtotalMinor,
-                marketQuote.currency
-              )}
+              {formatUsd(baseBaleSubtotalUsd)}
             </p>
             <p className="font-measurement text-[11px] text-ink-muted">
-              {marketQuote.pricesIncludeTax ? "VAT incl." : "Pre-tax"}
+              ≈ {formatUsd(calc.landedPerPieceAvgUsd, 2)}/pc
             </p>
           </div>
         </div>
@@ -816,83 +829,69 @@ export function ShopifyCheckoutClient({
         </div>
       ) : null}
 
-      {/* Cost Ledger */}
+      {/* Cost Ledger (Single authoritative USD total matching POST /api/checkout) */}
       <dl className="space-y-2.5 border-t border-rule pt-5 text-sm">
         <div className="flex items-center justify-between gap-3">
           <dt className="text-ink-muted">
-            Product ({effectiveQuantity} × {liveProduct.weightKg} kg
-            {marketQuote.pricesIncludeTax ? " · VAT incl." : " · pre-tax"})
+            Bale &amp;{" "}
+            {selectedSpeed === "express"
+              ? "Express Delivery"
+              : "Standard Delivery"}{" "}
+            ({effectiveQuantity} × {liveProduct.weightKg} kg)
           </dt>
           <dd className="font-measurement font-medium text-ink">
-            {formatCurrencyMinor(
-              marketQuote.productSubtotalMinor,
-              marketQuote.currency
-            )}
+            {formatUsd(baseBaleSubtotalUsd)}
           </dd>
         </div>
 
         <div className="flex items-center justify-between gap-3">
           <dt className="text-ink-muted">
-            {selectedSpeed === "express"
-              ? "Express Delivery (8–12 business days)"
-              : "Standard Delivery (20–35 days)"}
+            Destination routing ({activeCountry.name})
           </dt>
           <dd className="font-measurement font-medium text-ink">
-            {formatCurrencyMinor(
-              marketQuote.selectedShippingMinor,
-              marketQuote.currency
-            )}
+            {regionAdjustmentTotal === 0
+              ? "Included ($0)"
+              : `+${formatUsd(regionAdjustmentTotal)}`}
           </dd>
         </div>
 
-        {marketQuote.remoteSurchargeMinor > 0 ? (
-          <div className="flex items-center justify-between gap-3">
-            <dt className="text-xs text-ink-muted">
-              Includes extended delivery area ({marketQuote.postal.normalizedPostalCode})
-            </dt>
-            <dd className="font-measurement text-xs font-medium text-ink">
-              {formatCurrencyMinor(
-                marketQuote.remoteSurchargeMinor,
-                marketQuote.currency
-              )}
-            </dd>
-          </div>
-        ) : null}
-
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-ink-muted">{marketQuote.taxLabel}</dt>
-          <dd className="font-measurement text-xs font-medium text-ink">
-            {marketQuote.pricesIncludeTax
-              ? formatCurrencyMinor(
-                  marketQuote.taxAmountMinor,
-                  marketQuote.currency
-                )
-              : marketQuote.postal.valid
-                ? formatCurrencyMinor(
-                    marketQuote.taxAmountMinor,
-                    marketQuote.currency
-                  )
-                : "Enter ZIP"}
+          <dt className="text-ink-muted">Delivery speed</dt>
+          <dd className="font-measurement text-xs font-medium text-forest">
+            {selectedSpeed === "express"
+              ? "Express (8–12 business days)"
+              : "Standard (20–35 days)"}
           </dd>
         </div>
 
         <div className="flex items-baseline justify-between gap-3 border-t border-rule-strong pt-4">
-          <dt className="font-serif text-lg font-medium text-ink">
-            Estimated total
-          </dt>
+          <dt className="font-serif text-lg font-medium text-ink">Total</dt>
           <dd className="text-right">
             <span className="mr-1.5 font-measurement text-xs text-ink-muted">
-              {marketQuote.currency}
+              USD
             </span>
             <span className="font-measurement text-2xl font-semibold text-ink">
-              {formatCurrencyMinor(
-                marketQuote.grandTotalMinor,
-                marketQuote.currency
-              )}
+              {formatUsd(calc.subtotalUsd)}
             </span>
           </dd>
         </div>
       </dl>
+
+      {preview && previewMarketQuote ? (
+        <div className="rounded-[2px] border border-rule bg-paper-ledger px-3.5 py-2.5 text-xs text-ink-muted">
+          <span className="font-semibold text-ink">
+            Read-only preview (Phase 2 local-currency engine):
+          </span>{" "}
+          <span className="font-measurement text-ink">
+            {formatCurrencyMinor(
+              previewMarketQuote.grandTotalMinor,
+              previewMarketQuote.currency
+            )}{" "}
+            {previewMarketQuote.currency}
+          </span>{" "}
+          ({previewMarketQuote.taxLabel})
+        </div>
+      ) : null}
 
       {/* Per-piece Landed Economics */}
       <div className="rounded-[2px] border border-forest/30 bg-forest-soft/70 px-3.5 py-3">
@@ -901,21 +900,14 @@ export function ShopifyCheckoutClient({
             Estimated cost per piece
           </span>
           <span className="font-semibold text-ink">
-            ≈{" "}
-            {formatCurrencyMinor(
-              marketQuote.perPieceAvgMinor,
-              marketQuote.currency,
-              2
-            )}{" "}
-            / pc
+            ≈ {formatUsd(calc.landedPerPieceAvgUsd, 2)} / pc
           </span>
         </div>
         <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-          Across {calc.estimatedPiecesMin}–{calc.estimatedPiecesMax}{" "}
-          flat-measured US/EU pieces delivered to {activeCountry.name}.
-          {marketQuote.currency !== "USD"
-            ? ` Current preview reservation records ${formatUsd(calc.subtotalUsd)} USD until multi-currency Railway settlement is switched live.`
-            : ""}
+          Range {formatUsd(calc.landedPerPieceLowUsd, 2)}–
+          {formatUsd(calc.landedPerPieceHighUsd, 2)}/pc across{" "}
+          {calc.estimatedPiecesMin}–{calc.estimatedPiecesMax} flat-measured
+          US/EU pieces delivered to {activeCountry.name}.
         </p>
       </div>
 
@@ -1017,10 +1009,7 @@ export function ShopifyCheckoutClient({
               </span>
             </span>
             <span className="font-measurement text-base font-semibold text-ink">
-              {formatCurrencyMinor(
-                marketQuote.grandTotalMinor,
-                marketQuote.currency
-              )}
+              {formatUsd(calc.subtotalUsd)} USD
             </span>
           </summary>
           <div className="border-t border-rule px-4 py-5 sm:px-6">
@@ -1533,7 +1522,7 @@ export function ShopifyCheckoutClient({
                           }
                           className="h-11 w-full rounded-[2px] border border-input bg-paper-ledger px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-forest"
                         >
-                          <optgroup label="United States (USD · Pre-tax)">
+                          <optgroup label="United States">
                             {DELIVERY_COUNTRIES.filter(
                               (c) => c.region === "US"
                             ).map((c) => (
@@ -1542,7 +1531,7 @@ export function ShopifyCheckoutClient({
                               </option>
                             ))}
                           </optgroup>
-                          <optgroup label="United Kingdom (GBP · VAT included)">
+                          <optgroup label="United Kingdom">
                             {DELIVERY_COUNTRIES.filter(
                               (c) => c.region === "UK"
                             ).map((c) => (
@@ -1551,7 +1540,7 @@ export function ShopifyCheckoutClient({
                               </option>
                             ))}
                           </optgroup>
-                          <optgroup label="European Union (EUR · VAT included)">
+                          <optgroup label="European Union">
                             {DELIVERY_COUNTRIES.filter(
                               (c) => c.region === "EU"
                             ).map((c) => (
@@ -1565,15 +1554,12 @@ export function ShopifyCheckoutClient({
 
                       <div className="flex flex-col justify-center rounded-[2px] border border-rule bg-paper-raised px-3.5 py-2 sm:col-span-5">
                         <span className="font-measurement text-[11px] font-semibold text-forest">
-                          {activeMarket.currency} ·{" "}
-                          {activeMarket.pricesIncludeTax
-                            ? `${activeMarket.standardVatRatePercent}% VAT included`
-                            : "Pre-tax USD pricing"}
+                          USD · {activeCountry.name} ({destinationRegion} zone)
                         </span>
                         <span className="mt-0.5 text-[11px] leading-snug text-ink-muted">
-                          {activeMarket.pricesIncludeTax
-                            ? "Local VAT included in displayed prices."
-                            : "Enter your ZIP below to estimate state tax."}
+                          {regionAdjustmentTotal === 0
+                            ? "Standard US routing included in total."
+                            : `Includes +${formatUsd(regionAdjustmentTotal)} ${destinationRegion} destination routing.`}
                         </span>
                       </div>
                     </div>
@@ -1842,25 +1828,24 @@ export function ShopifyCheckoutClient({
                           >
                             {fieldErrors.postalCode}
                           </p>
-                        ) : marketQuote.postal.valid ? (
+                        ) : postalCheck.valid ? (
                           <p
                             id="checkout-postal-status"
                             className="font-measurement text-[11px] text-forest"
                           >
-                            {marketQuote.postal.stateCode
-                              ? `${marketQuote.postal.stateCode} · `
+                            {postalCheck.stateCode
+                              ? `${postalCheck.stateCode} · `
                               : ""}
-                            {marketQuote.postal.isRemote
-                              ? "Extended area rate applied"
+                            {postalCheck.isRemote
+                              ? "Extended delivery area (confirm routing if needed)"
                               : "Standard delivery area"}
                           </p>
-                        ) : values.postalCode.trim() &&
-                          marketQuote.postal.error ? (
+                        ) : values.postalCode.trim() && postalCheck.error ? (
                           <p
                             id="checkout-postal-status"
                             className="text-[11px] text-stamp"
                           >
-                            {marketQuote.postal.error}
+                            {postalCheck.error}
                           </p>
                         ) : null}
                       </div>
@@ -1932,29 +1917,19 @@ export function ShopifyCheckoutClient({
                                 aria-hidden="true"
                               />
                               <span>Standard Delivery</span>
-                              {expressSavingsMinor > 0 ? (
+                              {calc.airSavingsWithSeaUsd > 0 ? (
                                 <span className="rounded-[2px] border border-forest/40 bg-forest-soft px-1.5 py-0.5 font-measurement text-[10px] font-semibold text-forest">
-                                  Save{" "}
-                                  {formatCurrencyMinor(
-                                    expressSavingsMinor,
-                                    marketQuote.currency
-                                  )}
+                                  Save {formatUsd(calc.airSavingsWithSeaUsd)}
                                 </span>
                               ) : null}
                             </span>
                             <span className="font-measurement text-sm font-semibold text-ink">
-                              {formatCurrencyMinor(
-                                marketQuote.shippingStandardMinor,
-                                marketQuote.currency
-                              )}
+                              {formatUsd(standardCalc.subtotalUsd)}
                             </span>
                           </div>
                           <p className="mt-1 font-measurement text-xs text-ink-muted">
-                            {marketQuote.standardTransitLabel} · Tracked
-                            door-to-door
-                            {marketQuote.remoteSurchargeMinor > 0
-                              ? " · Extended area included"
-                              : ""}
+                            20–35 days after dispatch · Tracked door-to-door · ≈{" "}
+                            {formatUsd(standardCalc.landedPerPieceAvgUsd, 2)}/pc
                           </p>
                         </div>
                       </label>
@@ -1987,17 +1962,13 @@ export function ShopifyCheckoutClient({
                               <span>Express Delivery</span>
                             </span>
                             <span className="font-measurement text-sm font-semibold text-ink">
-                              {formatCurrencyMinor(
-                                marketQuote.shippingExpressMinor,
-                                marketQuote.currency
-                              )}
+                              {formatUsd(expressCalc.subtotalUsd)}
                             </span>
                           </div>
                           <p className="mt-1 font-measurement text-xs text-ink-muted">
-                            {marketQuote.expressTransitLabel} · Fastest restock
-                            {marketQuote.remoteSurchargeMinor > 0
-                              ? " · Extended area included"
-                              : ""}
+                            8–12 business days after dispatch · Fastest restock
+                            · ≈ {formatUsd(expressCalc.landedPerPieceAvgUsd, 2)}
+                            /pc
                           </p>
                         </div>
                       </label>

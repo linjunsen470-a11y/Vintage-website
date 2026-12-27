@@ -65,19 +65,9 @@ async function vendureShopQuery<T>(
   return json.data;
 }
 
-const QUOTE_BALE_DELIVERY_QUERY = /* GraphQL */ `
-  query QuoteBaleDelivery(
-    $countryCode: String!
-    $postalCode: String!
-    $speed: String!
-    $items: [BaleQuoteItemGqlInput!]!
-  ) {
-    quoteBaleDelivery(
-      countryCode: $countryCode
-      postalCode: $postalCode
-      speed: $speed
-      items: $items
-    ) {
+export const QUOTE_BALE_DELIVERY_QUERY = /* GraphQL */ `
+  query QuoteBaleDelivery($input: BaleQuoteInput!) {
+    quoteBaleDelivery(input: $input) {
       countryCode
       countryName
       zone
@@ -151,14 +141,16 @@ export async function fetchVendureDeliveryQuote(params: {
     params.shopApiUrl,
     QUOTE_BALE_DELIVERY_QUERY,
     {
-      countryCode: params.countryCode,
-      postalCode: params.postalCode,
-      speed: params.speed,
-      items: params.items.map((item) => ({
-        weightKg: item.weightKg,
-        baseProductPriceUsdCents: item.baseProductPriceUsdCents,
-        quantity: item.quantity,
-      })),
+      input: {
+        countryCode: params.countryCode,
+        postalCode: params.postalCode,
+        speed: params.speed,
+        items: params.items.map((item) => ({
+          weightKg: item.weightKg,
+          baseProductPriceUsdCents: item.baseProductPriceUsdCents,
+          quantity: item.quantity,
+        })),
+      },
     },
     getVendureChannelToken(params.zone)
   );

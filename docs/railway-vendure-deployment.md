@@ -25,20 +25,21 @@ This guide explains how to deploy the `commerce/` Vendure + PostgreSQL backend o
    - **Start Command**: `node dist/index-worker.js`
    - Do **not** attach a public domain.
 5. **Configure Shared Variables** (copy from `commerce/.env.example`):
-   - Link `DATABASE_URL` from the Railway PostgreSQL service (`${{Postgres.DATABASE_URL}}`) and set `DATABASE_SSL=true`.
-   - Set `COOKIE_SECRET`, `SUPERADMIN_USERNAME`, `SUPERADMIN_PASSWORD`.
+   - Link `DATABASE_URL` from the Railway PostgreSQL service (`${{Postgres.DATABASE_URL}}`) and set `DATABASE_SSL=true` (`DATABASE_SSL_REJECT_UNAUTHORIZED=true` by default).
+   - Set strong, non-placeholder `COOKIE_SECRET` (32+ chars), `SUPERADMIN_USERNAME`, and `SUPERADMIN_PASSWORD` (production startup refuses to boot if missing or placeholder).
    - Set Cloudflare R2 credentials (`CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PRIVATE_INSPECTION_BUCKET`).
    - Set Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `WAREHOUSE_NOTIFY_EMAIL`).
-   - Set Oceanpayment (`OCEANPAYMENT_ENV=sandbox` initially; leave `OCEANPAYMENT_API_URL` unset so sandbox/production URLs stay guarded).
-   - Set `US_SALES_TAX_NEXUS_STATES` only for US states where you have registered sales tax nexus.
-6. **Run Initial Schema & Seed** (one-time via Railway CLI or shell):
+   - Keep `OCEANPAYMENT_ENABLED=false` and `OCEANPAYMENT_REFUNDS_ENABLED=false` until merchant onboarding and sandbox webhook reconciliation succeed; leave `OCEANPAYMENT_API_URL` unset so `OCEANPAYMENT_ENV` selects the matching endpoint automatically.
+   - Set `US_SALES_TAX_NEXUS_STATES` only for US states where you have registered sales tax nexus (empty = `$0` US sales tax collected).
+6. **Run Initial Schema & Seed** (one-time on a fresh staging/dev database via Railway CLI; use versioned TypeORM migrations in production):
    ```sh
-   DB_SYNCHRONIZE=true pnpm run seed
+   ALLOW_SCHEMA_SYNC=true pnpm run seed
    ```
    This initializes:
-   - **US Channel (`USD`, `pricesIncludeTax: false`)** — Pre-tax prices; sales tax estimated by ZIP/state.
+   - **US Channel (`USD`, `pricesIncludeTax: false`)** — Pre-tax prices; sales tax collected only in configured nexus states.
    - **UK Channel (`GBP`, `pricesIncludeTax: true`)** — 20% UK VAT included in displayed prices.
    - **EU Channel (`EUR`, `pricesIncludeTax: true`)** — Local VAT included across all 27 EU member states.
    - All **12 vintage hoodie & trouser bales** with separated base prices (freight excluded to prevent double-charging).
-7. **Connect the Cloudflare Workers Storefront**:
-   - Set `VENDURE_SHOP_API_URL=https://api.realismthriftglobal.com/shop-api` on your Cloudflare Workers storefront when ready to switch from local D1 to Vendure.
+7. **Connect the Cloudflare Workers Storefront (Phase 1 Scope)**:
+   - Setting `COMMERCE_BACKEND=vendure` and `VENDURE_SHOP_API_URL=https://api.realismthriftglobal.com/shop-api` switches `POST /api/quote` to Railway Vendure (failing closed with HTTP `502` if Vendure is unreachable in production).
+   - Submittable checkout (`POST /api/checkout`), orders, and pre-shipment approval (`/approve/[token]`) remain on the existing Cloudflare D1 USD pipeline until Phase 2–4 cutover so displayed totals and charged amounts stay 100% consistent.

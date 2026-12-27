@@ -57,7 +57,7 @@ No external cloud credentials are required to run locally or build the Worker bu
   - `bale-inspection`: Per-order-line R2 presigned video uploads, SHA-256 hashed approval tokens, version invalidation on video replacement, statutory-rights-preserving consent text, and a custom `OrderProcess` blocking shipment until all bale lines are approved.
   - `oceanpayment`: Multi-currency terminal resolution (`USD`/`GBP`/`EUR`), sandbox/production URL consistency guard, token-free `backUrl`, and signed `POST /webhooks/oceanpayment` handler.
   - `resend-email`: Event-driven order confirmation, warehouse filming cue, and dispatch notifications.
-- **Storefront Bridge (`src/lib/market-pricing.ts`, `src/lib/vendure/client.ts`, `POST /api/quote`)**: Instant buyer-facing ZIP auto-quote (`Standard Delivery` / `Express Delivery`, zero trade jargon) with optional `COMMERCE_BACKEND=vendure` + `VENDURE_SHOP_API_URL` cutover once the Railway service is provisioned.
+- **Storefront Bridge (`src/lib/market-pricing.ts`, `src/lib/vendure/client.ts`, `POST /api/quote`)**: Phase 1 keeps checkout, orders, and payments on one authoritative USD calculation (Cloudflare D1) so displayed summaries, payment sessions, and receipts never diverge, while exposing `POST /api/quote` (optional `COMMERCE_BACKEND=vendure` + `VENDURE_SHOP_API_URL` for Railway quote delegation, failing closed if unreachable in production) and isolating the Phase 2 multi-currency VAT/ZIP estimator to read-only preview. Full checkout/order/inspection cutover to Vendure occurs in Phase 2–4.
 
 ## Verification
 

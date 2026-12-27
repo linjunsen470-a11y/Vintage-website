@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { RequestContext, TransactionalConnection } from "@vendure/core";
+import { Order, RequestContext, TransactionalConnection } from "@vendure/core";
 import { AwsClient } from "aws4fetch";
 import crypto from "node:crypto";
 import {
@@ -19,6 +19,63 @@ export interface PresignedUrlResult {
   url: string;
   objectKey: string;
   expiresInSeconds: number;
+}
+
+export interface RequiredLineCoverage {
+  lineId: string;
+  quantity: number;
+}
+
+const INSPECTION_ELIGIBLE_ORDER_STATES = new Set([
+  "PaymentSettled",
+  "AwaitingInspection",
+  "AwaitingBuyerApproval",
+  "InspectionDisputed",
+]);
+
+/**
+ * Pure coverage evaluator: verifies every required order line has approved video
+ * coverage >= line.quantity on its active (latest non-superseded) inspection record(s)
+ * and has zero active disputed records.
+ */
+export function evaluateLineApprovalCoverage(
+  requiredLines: RequiredLineCoverage[],
+  records: Array<
+    Pick<
+      BaleInspectionRecord,
+      "orderLineId" | "videoVersion" | "status" | "coveredQuantity"
+    >
+  >
+): { allowed: boolean; pendingLineIds: string[] } {
+  if (requiredLines.length === 0) {
+    return { allowed: false, pendingLineIds: [] };
+  }
+
+  const sorted = [...records].sort((a, b) => b.videoVersion - a.videoVersion);
+  const latestByLine = new Map<string, typeof sorted[number]>();
+  for (const rec of sorted) {
+    if (!latestByLine.has(rec.orderLineId)) {
+      latestByLine.set(rec.orderLineId, rec);
+    }
+  }
+
+  const pendingLineIds: string[] = [];
+  for (const req of requiredLines) {
+    const expectedQty = Math.max(1, Math.floor(req.quantity));
+    const latest = latestByLine.get(req.lineId);
+    if (
+      !latest ||
+      latest.status !== "approved" ||
+      (latest.coveredQuantity ?? 0) < expectedQty
+    ) {
+      pendingLineIds.push(req.lineId);
+    }
+  }
+
+  return {
+    allowed: pendingLineIds.length === 0,
+    pendingLineIds,
+  };
 }
 
 @Injectable()
@@ -52,6 +109,19 @@ export class BaleInspectionService {
     };
   }
 
+  async verifyR2ObjectExists(objectKey: string): Promise<boolean> {
+    const r2 = this.getR2Client();
+    if (!r2) {
+      // Allow local tests when R2 credentials are unset, but fail closed in prod
+      const isProd =
+        process.env.APP_ENV === "prod" || process.env.NODE_ENV === "production";
+      return !isProd;
+    }
+    const targetUrl = `${r2.endpoint}/${r2.bucket}/${objectKey}`;
+    const res = await r2.client.fetch(targetUrl, { method: "HEAD" });
+    return res.ok;
+  }
+
   async createPresignedUploadUrl(params: {
     orderCode: string;
     orderLineId: string;
@@ -61,7 +131,9 @@ export class BaleInspectionService {
     const r2 = this.getR2Client();
     if (!r2) return null;
 
-    const safeName = params.filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+    const safeName = params.filename
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(0, 80);
     const objectKey = `inspections/${params.orderCode}/${params.orderLineId}/${Date.now()}-${safeName}`;
     const expiresInSeconds = 600;
     const targetUrl = new URL(`${r2.endpoint}/${r2.bucket}/${objectKey}`);
@@ -96,9 +168,9 @@ export class BaleInspectionService {
   }
 
   /**
-   * Attaches a new inspection video version for an order line.
-   * Supersedes any prior record so replacing a video always requires fresh buyer approval.
-   * Returns the plaintext approval token ONCE for sending via Resend/WhatsApp.
+   * Attaches a verified inspection video version for a paid order line.
+   * Validates order state, orderLine ownership, SKU match, coveredQuantity,
+   * R2 key prefix ownership, and R2 object existence before superseding prior versions.
    */
   async attachVideoVersion(
     ctx: RequestContext,
@@ -108,32 +180,99 @@ export class BaleInspectionService {
       orderLineId: string;
       skuCode: string;
       r2ObjectKey: string;
+      coveredQuantity?: number;
       videoSha256?: string;
       scaleWeightKg?: number;
       verifiedPieceCount?: number;
       warehouseNotes?: string;
     }
   ): Promise<{ record: BaleInspectionRecord; approvalToken: string }> {
+    const orderRepo = this.connection.getRepository(ctx, Order);
+    const order = await orderRepo.findOne({
+      where: { id: input.orderId as never },
+      relations: ["lines", "lines.productVariant"],
+    });
+    if (!order || order.code !== input.orderCode) {
+      throw new Error("Order not found or orderCode mismatch.");
+    }
+    if (!INSPECTION_ELIGIBLE_ORDER_STATES.has(order.state)) {
+      throw new Error(
+        `Order ${order.code} in state "${order.state}" is not eligible for inspection video upload.`
+      );
+    }
+
+    const line = order.lines.find((l) => String(l.id) === input.orderLineId);
+    if (!line) {
+      throw new Error(
+        `Order line ${input.orderLineId} does not belong to order ${order.code}.`
+      );
+    }
+    if (
+      line.productVariant?.sku &&
+      line.productVariant.sku !== input.skuCode
+    ) {
+      throw new Error(
+        `SKU mismatch: expected ${line.productVariant.sku}, got ${input.skuCode}.`
+      );
+    }
+
+    const coveredQuantity = Math.floor(
+      input.coveredQuantity ?? line.quantity
+    );
+    if (
+      !Number.isInteger(coveredQuantity) ||
+      coveredQuantity < 1 ||
+      coveredQuantity > line.quantity
+    ) {
+      throw new Error(
+        `coveredQuantity (${coveredQuantity}) must be between 1 and line quantity (${line.quantity}).`
+      );
+    }
+
+    const expectedPrefix = `inspections/${order.code}/${String(line.id)}/`;
+    if (
+      !input.r2ObjectKey.startsWith(expectedPrefix) ||
+      input.r2ObjectKey.includes("..")
+    ) {
+      throw new Error(
+        `Invalid r2ObjectKey ownership: must start with "${expectedPrefix}".`
+      );
+    }
+
+    const existsInR2 = await this.verifyR2ObjectExists(input.r2ObjectKey);
+    if (!existsInR2) {
+      throw new Error(
+        `Inspection video object "${input.r2ObjectKey}" was not found in private R2 storage.`
+      );
+    }
+
     const repo = this.connection.getRepository(ctx, BaleInspectionRecord);
     const existing = await repo.find({
-      where: { orderId: input.orderId, orderLineId: input.orderLineId },
+      where: { orderId: String(order.id), orderLineId: String(line.id) },
       order: { videoVersion: "DESC" },
     });
 
     const nextVersion = (existing[0]?.videoVersion ?? 0) + 1;
-    for (const prev of existing) {
-      if (prev.status !== "superseded") {
-        prev.status = "superseded";
-        await repo.save(prev);
-      }
+    if (existing.length > 0) {
+      await repo
+        .createQueryBuilder()
+        .update(BaleInspectionRecord)
+        .set({ status: "superseded" })
+        .where("orderId = :orderId AND orderLineId = :orderLineId AND status != :superseded", {
+          orderId: String(order.id),
+          orderLineId: String(line.id),
+          superseded: "superseded",
+        })
+        .execute();
     }
 
     const approvalToken = generateSecureToken();
     const record = repo.create({
-      orderId: input.orderId,
-      orderCode: input.orderCode,
-      orderLineId: input.orderLineId,
-      skuCode: input.skuCode,
+      orderId: String(order.id),
+      orderCode: order.code,
+      orderLineId: String(line.id),
+      skuCode: line.productVariant?.sku ?? input.skuCode,
+      coveredQuantity,
       videoVersion: nextVersion,
       tokenHash: sha256Hex(approvalToken),
       r2ObjectKey: input.r2ObjectKey,
@@ -161,6 +300,10 @@ export class BaleInspectionService {
     return repo.findOne({ where: { tokenHash: sha256Hex(rawToken.trim()) } });
   }
 
+  /**
+   * Atomically transitions an `awaiting_approval` record to `approved` using a
+   * conditional UPDATE so concurrent video replacement cannot race with sign-off.
+   */
   async approveByToken(
     ctx: RequestContext,
     input: {
@@ -183,12 +326,34 @@ export class BaleInspectionService {
       return record;
     }
 
-    record.status = "approved";
-    record.approvedAt = new Date();
-    record.approvedIp = input.ip.slice(0, 128);
-    record.approvedUserAgent = input.userAgent.slice(0, 512);
-    record.consentCopyVersion = INSPECTION_CONSENT_VERSION;
-    return repo.save(record);
+    const now = new Date();
+    const updateRes = await repo
+      .createQueryBuilder()
+      .update(BaleInspectionRecord)
+      .set({
+        status: "approved",
+        approvedAt: now,
+        approvedIp: input.ip.slice(0, 128),
+        approvedUserAgent: input.userAgent.slice(0, 512),
+        consentCopyVersion: INSPECTION_CONSENT_VERSION,
+      })
+      .where("id = :id AND status = :expected", {
+        id: record.id,
+        expected: "awaiting_approval",
+      })
+      .execute();
+
+    if (!updateRes.affected || updateRes.affected !== 1) {
+      throw new Error(
+        "Inspection status changed while confirming (a newer video may have been uploaded). Please reload."
+      );
+    }
+
+    const refreshed = await repo.findOne({ where: { id: record.id } });
+    if (!refreshed) {
+      throw new Error("Approved inspection record could not be reloaded.");
+    }
+    return refreshed;
   }
 
   async disputeByToken(
@@ -200,21 +365,41 @@ export class BaleInspectionService {
     if (!record || record.status === "superseded") {
       throw new Error("Inspection link is no longer active.");
     }
-    record.status = "disputed";
-    record.disputeNotes = input.reason.trim().slice(0, 1000);
-    return repo.save(record);
+
+    const updateRes = await repo
+      .createQueryBuilder()
+      .update(BaleInspectionRecord)
+      .set({
+        status: "disputed",
+        disputeNotes: input.reason.trim().slice(0, 1000),
+      })
+      .where("id = :id AND status = :expected", {
+        id: record.id,
+        expected: "awaiting_approval",
+      })
+      .execute();
+
+    if (!updateRes.affected || updateRes.affected !== 1) {
+      throw new Error("Inspection link is no longer open for dispute.");
+    }
+
+    const refreshed = await repo.findOne({ where: { id: record.id } });
+    if (!refreshed) {
+      throw new Error("Disputed inspection record could not be reloaded.");
+    }
+    return refreshed;
   }
 
   /**
-   * Verifies every bale line on an order has an active `approved` record.
-   * Enforced by baleInspectionOrderProcess before allowing shipment.
+   * Verifies every bale line on an order has an active `approved` record covering
+   * the full line quantity (not just 1 bale when quantity > 1).
    */
   async areAllOrderLinesApproved(
     ctx: RequestContext,
     orderId: string,
-    requiredLineIds: string[]
+    requiredLines: RequiredLineCoverage[]
   ): Promise<{ allowed: boolean; pendingLineIds: string[] }> {
-    if (requiredLineIds.length === 0) {
+    if (requiredLines.length === 0) {
       return { allowed: false, pendingLineIds: [] };
     }
     const repo = this.connection.getRepository(ctx, BaleInspectionRecord);
@@ -223,19 +408,6 @@ export class BaleInspectionService {
       order: { videoVersion: "DESC" },
     });
 
-    const latestByLine = new Map<string, BaleInspectionRecord>();
-    for (const rec of records) {
-      if (!latestByLine.has(rec.orderLineId)) {
-        latestByLine.set(rec.orderLineId, rec);
-      }
-    }
-
-    const pendingLineIds = requiredLineIds.filter(
-      (lineId) => latestByLine.get(lineId)?.status !== "approved"
-    );
-    return {
-      allowed: pendingLineIds.length === 0,
-      pendingLineIds,
-    };
+    return evaluateLineApprovalCoverage(requiredLines, records);
   }
 }

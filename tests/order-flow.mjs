@@ -69,6 +69,26 @@ try {
   assert.equal(pending.amountUsd, 505 + 12);
   await db.prepare("UPDATE orders SET created_at='2000-01-01' WHERE id=?").bind(pending.orderId).run();
   for(let i=0;i<2;i++) assert.equal((await request('products',200)).items.find(p=>p.slug===slug).stockCount,1);
+  // Verify 4-destination checkout summary == submitted order amount & USD currency consistency
+  await edit({ stockCount: 10, expectedStockCount: 1 });
+  const freshProduct = (await request('products', 200)).items.find((p) => p.slug === slug);
+  const regionAdj = { US: 0, EU: 12, UK: 15 };
+  for (const [country, region, zip, city] of [
+    ['US', 'US', '02108', 'Boston, MA'],
+    ['US', 'US', '99501', 'Anchorage, AK'],
+    ['GB', 'UK', 'E1 6RU', 'London'],
+    ['FR', 'EU', '75003', 'Paris'],
+  ]) {
+    const expectedTotalUsd = freshProduct.airDdpUsd + regionAdj[region];
+    const placed = await request('checkout', 201, {
+      ...buyer,
+      destinationCountry: country,
+      destinationRegion: region,
+      expectedTotalUsd,
+      shippingAddress: `100 Main St, ${city} ${zip}`,
+    });
+    assert.equal(placed.amountUsd, expectedTotalUsd);
+  }
   const inquiry = await request('bulk-inquiries',201,{contactName:'Test Buyer', email:buyer.buyerEmail,
     whatsapp:buyer.buyerWhatsapp, businessName:'Fixture',destinationCountry:'US',targetWeightKg:550,priorTrialOrderNumber:'unverified'});
   assert.equal(inquiry.estimatedCreditUsd,0);
@@ -77,6 +97,13 @@ try {
   assert.equal(usQuote.quote.pricesIncludeTax, false);
   assert.equal(usQuote.quote.postal.normalizedPostalCode, '02108');
   assert.equal(usQuote.quote.postal.stateCode, 'MA');
+  assert.equal(usQuote.quote.taxAmountMinor, 0);
+  const vaQuote = await request('quote', 200, { countryCode: 'US', postalCode: '20190', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(vaQuote.quote.postal.stateCode, 'VA');
+  const txQuote = await request('quote', 200, { countryCode: 'US', postalCode: '73301', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(txQuote.quote.postal.stateCode, 'TX');
+  const nyIslandQuote = await request('quote', 200, { countryCode: 'US', postalCode: '06390', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(nyIslandQuote.quote.postal.stateCode, 'NY');
   const ukQuote = await request('quote', 200, { countryCode: 'GB', postalCode: 'e16ru', speed: 'standard', items: [{ slug, quantity: 1 }] });
   assert.equal(ukQuote.quote.currency, 'GBP');
   assert.equal(ukQuote.quote.pricesIncludeTax, true);
@@ -84,7 +111,7 @@ try {
   const euQuote = await request('quote', 200, { countryCode: 'FR', postalCode: '75003', speed: 'express', items: [{ slug, quantity: 1 }] });
   assert.equal(euQuote.quote.currency, 'EUR');
   assert.equal(euQuote.quote.pricesIncludeTax, true);
-  console.log('PASS inventory, stale edits, evidence revisions, sign-off, expiry, credit, zip-quote');
+  console.log('PASS inventory, stale edits, evidence revisions, sign-off, expiry, 4-market-checkout, credit, zip-quote');
 } finally {
   await worker.dispose();
 }

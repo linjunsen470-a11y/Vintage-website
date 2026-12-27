@@ -85,9 +85,8 @@ export function BaleCatalogClient({
         <Link href="/guide">Size &amp; grade guide</Link>
       </div>
       <p>
-        Transparent pricing per bale — UK &amp; EU prices include VAT, US prices
-        are pre-tax with sales tax calculated by ZIP. Piece counts are
-        estimates.
+        Transparent all-in pricing per bale in USD with tracked US, UK &amp; EU
+        delivery. Piece counts are estimates.
       </p>
       <div className="filter-bar">
         <div>
@@ -117,9 +116,9 @@ export function BaleCatalogClient({
             value={region}
             onChange={(e) => setRegion(e.target.value as DestinationRegion)}
           >
-            <option value="US">United States (USD · Pre-tax)</option>
-            <option value="UK">United Kingdom (GBP · VAT incl.)</option>
-            <option value="EU">European Union (EUR · VAT incl.)</option>
+            <option value="US">Deliver to United States</option>
+            <option value="UK">Deliver to United Kingdom</option>
+            <option value="EU">Deliver to European Union</option>
           </select>
           <select
             aria-label="Delivery"
@@ -141,12 +140,8 @@ export function BaleCatalogClient({
         </div>
       </div>
       <div className="results" aria-live="polite">
-        {matches.length} {matches.length === 1 ? "result" : "results"} ·{" "}
-        {region === "UK"
-          ? "GBP (UK VAT incl.)"
-          : region === "EU"
-            ? "EUR (EU VAT incl.)"
-            : "USD (pre-tax)"}
+        {matches.length} {matches.length === 1 ? "result" : "results"} · USD (
+        {region})
         {(category !== "all" || tier !== "all" || query || savedOnly) && (
           <Link
             href="/bales"

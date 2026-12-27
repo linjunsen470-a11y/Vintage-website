@@ -34,6 +34,15 @@ export const oceanpaymentHandler = new PaymentMethodHandler({
     },
   },
   createPayment: async (_ctx, order, amount, args, metadata) => {
+    if (process.env.OCEANPAYMENT_ENABLED !== "true") {
+      return {
+        amount,
+        state: "Declined" as const,
+        errorMessage:
+          "Oceanpayment live checkout is disabled in this environment (set OCEANPAYMENT_ENABLED=true only after merchant onboarding).",
+      };
+    }
+
     const account = process.env.OCEANPAYMENT_ACCOUNT?.trim();
     const secureCode = process.env.OCEANPAYMENT_SECURE_CODE?.trim();
     const terminal = resolveOceanpaymentTerminal(order.currencyCode);
@@ -123,6 +132,12 @@ export const oceanpaymentHandler = new PaymentMethodHandler({
       metadata: {
         provider: "oceanpayment",
         envMode: endpoint.envMode,
+        expectedAccount: account,
+        expectedTerminal: terminal,
+        expectedCurrency: order.currencyCode,
+        expectedAmountMinor: amount,
+        webhookVerified: false,
+        gatewayPaymentId: null,
         gatewayActionUrl: endpoint.apiUrl,
         public: {
           gatewayActionUrl: endpoint.apiUrl,
@@ -132,18 +147,41 @@ export const oceanpaymentHandler = new PaymentMethodHandler({
       },
     };
   },
-  settlePayment: async (_ctx, _order, payment) => {
+  settlePayment: async (_ctx, order, payment) => {
+    // Never allow settlement unless our signed Oceanpayment webhook verified
+    // account, terminal, currency, amount, and payment_status === "1".
+    const meta = (payment.metadata ?? {}) as Record<string, unknown>;
+    if (meta.webhookVerified !== true) {
+      return {
+        success: false,
+        errorMessage:
+          "Oceanpayment settlement blocked: payment has not been verified by an authenticated Oceanpayment webhook.",
+      };
+    }
     return {
       success: true,
       metadata: {
+        ...meta,
         settledVia: "oceanpayment-webhook",
+        settledOrderCode: order.code,
         transactionId: payment.transactionId,
       },
     };
   },
   createRefund: async (_ctx, input, amount, order, payment) => {
-    // Full & partial refund hook: once Oceanpayment refund credentials are activated,
-    // dispatch signed refund request to Oceanpayment refund API and return Settled/Failed.
+    if (process.env.OCEANPAYMENT_REFUNDS_ENABLED !== "true") {
+      return {
+        state: "Failed" as const,
+        metadata: {
+          reason: input.reason ?? "Merchant refund requested",
+          originalPaymentId: payment.transactionId,
+          refundAmountMinor: amount,
+          currency: order.currencyCode,
+          errorMessage:
+            "Automated Oceanpayment refunds are not enabled yet. Process refund in Oceanpayment merchant portal and record manually.",
+        },
+      };
+    }
     return {
       state: "Pending" as const,
       transactionId: `OP-REF-${order.code}-${Date.now()}`,
@@ -152,7 +190,6 @@ export const oceanpaymentHandler = new PaymentMethodHandler({
         originalPaymentId: payment.transactionId,
         refundAmountMinor: amount,
         currency: order.currencyCode,
-        note: "Awaiting live Oceanpayment refund API confirmation.",
       },
     };
   },

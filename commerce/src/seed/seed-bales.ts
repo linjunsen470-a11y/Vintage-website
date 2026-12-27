@@ -38,9 +38,18 @@ const INITIAL_BALES = [
 ];
 
 async function seed() {
+  const isProd =
+    process.env.APP_ENV === "prod" || process.env.NODE_ENV === "production";
+  const allowSync =
+    process.env.ALLOW_SCHEMA_SYNC === "true" &&
+    (!isProd || process.env.ALLOW_PROD_SCHEMA_SYNC === "true");
+
   const { app } = await bootstrapWorker({
     ...config,
-    dbConnectionOptions: { ...config.dbConnectionOptions, synchronize: true },
+    dbConnectionOptions: {
+      ...config.dbConnectionOptions,
+      synchronize: allowSync,
+    },
   });
 
   const ctxService = app.get(RequestContextService);

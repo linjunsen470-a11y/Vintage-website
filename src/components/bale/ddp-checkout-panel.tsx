@@ -20,13 +20,19 @@ import type {
   DestinationRegion,
   ShippingMethod,
 } from "@/lib/catalog";
-import { buildWhatsAppUrl } from "@/lib/catalog";
+import {
+  REGION_FREIGHT_ADJUSTMENT_USD,
+  buildWhatsAppUrl,
+  calculateDdpPricing,
+  formatUsd,
+} from "@/lib/catalog";
 import {
   SUPPORTED_MARKETS,
   calculateMarketQuote,
   formatCurrencyMinor,
   getDefaultCountryForRegion,
   getMarketByCountry,
+  resolvePostalCode,
   shippingMethodToSpeed,
 } from "@/lib/market-pricing";
 import {
@@ -65,30 +71,48 @@ export function DdpCheckoutPanel({
   const isOutOfStock = product.stockCount <= 0;
   const isPaused = product.active === false;
 
-  const selectedSpeed = shippingMethodToSpeed(shippingMethod);
-
-  const quote = calculateMarketQuote({
-    countryCode: market.code,
-    postalCode,
-    speed: selectedSpeed,
-    items: [
-      {
-        weightKg: product.weightKg,
-        baseProductPriceUsdCents: Math.round(product.exFactoryUsd * 100),
-        quantity: effectiveQuantity,
-        pieceCountMin: product.pieceCountMin,
-        pieceCountMax: product.pieceCountMax,
-      },
-    ],
-  });
-
-  const estimatedPiecesMin = product.pieceCountMin * effectiveQuantity;
-  const estimatedPiecesMax = product.pieceCountMax * effectiveQuantity;
-  const totalWeightKg = product.weightKg * effectiveQuantity;
-  const expressDeltaMinor = Math.max(
-    0,
-    quote.shippingExpressMinor - quote.shippingStandardMinor
+  // Single authoritative USD pricing matching /checkout and POST /api/checkout
+  const calc = calculateDdpPricing(
+    product,
+    shippingMethod,
+    destinationRegion,
+    effectiveQuantity
   );
+  const standardCalc = calculateDdpPricing(
+    product,
+    "sea_truck_ddp",
+    destinationRegion,
+    effectiveQuantity
+  );
+  const expressCalc = calculateDdpPricing(
+    product,
+    "air_ddp",
+    destinationRegion,
+    effectiveQuantity
+  );
+  const regionAdjustmentTotal =
+    REGION_FREIGHT_ADJUSTMENT_USD[destinationRegion] * effectiveQuantity;
+  const baseSubtotalUsd = calc.subtotalUsd - regionAdjustmentTotal;
+
+  const selectedSpeed = shippingMethodToSpeed(shippingMethod);
+  const postalCheck = resolvePostalCode(market.code, postalCode);
+  // Read-only preview reference for upcoming Vendure multi-currency VAT/ZIP model
+  const previewMarketQuote = preview
+    ? calculateMarketQuote({
+        countryCode: market.code,
+        postalCode,
+        speed: selectedSpeed,
+        items: [
+          {
+            weightKg: product.weightKg,
+            baseProductPriceUsdCents: Math.round(product.exFactoryUsd * 100),
+            quantity: effectiveQuantity,
+            pieceCountMin: product.pieceCountMin,
+            pieceCountMax: product.pieceCountMax,
+          },
+        ],
+      })
+    : null;
 
   const checkoutHref = buildCheckoutHref({
     slug: product.slug,
@@ -96,7 +120,7 @@ export function DdpCheckoutPanel({
     shippingMethod,
     destinationRegion,
     countryCode: market.code,
-    postalCode: quote.postal.valid ? quote.postal.normalizedPostalCode : postalCode,
+    postalCode: postalCheck.valid ? postalCheck.normalizedPostalCode : postalCode,
   });
 
   const handleProceedToCheckout = () => {
@@ -107,8 +131,8 @@ export function DdpCheckoutPanel({
       shippingMethod,
       destinationRegion,
       countryCode: market.code,
-      postalCode: quote.postal.valid
-        ? quote.postal.normalizedPostalCode
+      postalCode: postalCheck.valid
+        ? postalCheck.normalizedPostalCode
         : postalCode.trim() || undefined,
     });
     router.push(checkoutHref);
@@ -120,18 +144,12 @@ export function DdpCheckoutPanel({
 
   return (
     <div className="space-y-5">
-      {/* Live Price Hero */}
+      {/* Live Authoritative USD Price Hero (identical to /checkout & POST /api/checkout) */}
       <div className="total">
-        <strong>
-          {formatCurrencyMinor(quote.productSubtotalMinor, quote.currency)}
-        </strong>
+        <strong>{formatUsd(calc.subtotalUsd)}</strong>
         <span>
-          {quote.currency} ·{" "}
-          {quote.pricesIncludeTax
-            ? `VAT included (${market.standardVatRatePercent}%)`
-            : "Tax calculated by ZIP"}{" "}
-          · ≈ {formatCurrencyMinor(quote.perPieceAvgMinor, quote.currency, 2)}/pc
-          delivered ({estimatedPiecesMin}–{estimatedPiecesMax} pcs)
+          USD · ≈ {formatUsd(calc.landedPerPieceAvgUsd, 2)}/pc delivered (
+          {calc.estimatedPiecesMin}–{calc.estimatedPiecesMax} pcs)
         </span>
         <p>
           {isPaused
@@ -142,7 +160,7 @@ export function DdpCheckoutPanel({
         </p>
       </div>
 
-      {/* Deliver To: Country + ZIP/Postcode Instant Auto-Quote */}
+      {/* Deliver To: 29-Country Selector + ZIP/Postcode Checker */}
       <div className="space-y-3 rounded-[2px] border border-rule bg-paper-ledger p-3.5">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
@@ -150,9 +168,7 @@ export function DdpCheckoutPanel({
             <span>Deliver to</span>
           </span>
           <span className="font-measurement text-[11px] text-ink-muted">
-            {quote.pricesIncludeTax
-              ? `${market.currency} · VAT incl.`
-              : "USD · Pre-tax"}
+            Settled in USD · {market.zone} zone
           </span>
         </div>
 
@@ -170,24 +186,24 @@ export function DdpCheckoutPanel({
               }}
               className="h-10 w-full rounded-[2px] border border-rule bg-paper-raised px-2.5 text-xs font-medium text-ink focus-visible:outline-2 focus-visible:outline-forest"
             >
-              <optgroup label="United States (USD · Pre-tax)">
+              <optgroup label="United States">
                 {SUPPORTED_MARKETS.filter((m) => m.zone === "US").map((m) => (
                   <option key={m.code} value={m.code}>
-                    {m.name} ({m.currency})
+                    {m.name} ({m.code})
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="United Kingdom (GBP · VAT incl.)">
+              <optgroup label="United Kingdom">
                 {SUPPORTED_MARKETS.filter((m) => m.zone === "UK").map((m) => (
                   <option key={m.code} value={m.code}>
-                    {m.name} ({m.currency})
+                    {m.name} ({m.code})
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="European Union (EUR · VAT incl.)">
+              <optgroup label="European Union">
                 {SUPPORTED_MARKETS.filter((m) => m.zone === "EU").map((m) => (
                   <option key={m.code} value={m.code}>
-                    {m.name} ({m.currency})
+                    {m.name} ({m.code})
                   </option>
                 ))}
               </optgroup>
@@ -215,37 +231,48 @@ export function DdpCheckoutPanel({
           </div>
         </div>
 
-        {postalCode.trim() && quote.postal.error ? (
+        {postalCode.trim() && postalCheck.error ? (
           <p className="text-[11px] text-stamp" role="alert">
-            {quote.postal.error}
+            {postalCheck.error}
           </p>
-        ) : quote.postal.valid ? (
+        ) : postalCheck.valid ? (
           <p className="font-measurement text-[11px] text-forest">
-            {quote.postal.stateCode
-              ? `${quote.postal.normalizedPostalCode} (${quote.postal.stateCode})`
-              : `${quote.postal.normalizedPostalCode} · ${market.name}`}
-            {quote.postal.isRemote && quote.postal.remoteReason
-              ? ` · ${quote.postal.remoteReason}`
+            {postalCheck.stateCode
+              ? `${postalCheck.normalizedPostalCode} (${postalCheck.stateCode})`
+              : `${postalCheck.normalizedPostalCode} · ${market.name}`}
+            {postalCheck.isRemote && postalCheck.remoteReason
+              ? ` · ${postalCheck.remoteReason} (confirm extended routing via WhatsApp if needed)`
               : " · Standard service area"}
           </p>
         ) : (
           <p className="text-[11px] text-ink-muted">
-            Enter your {market.code === "US" ? "ZIP code" : "postcode"} to check{" "}
-            {market.code === "US"
-              ? "estimated state sales tax and extended-area delivery."
-              : "extended-area delivery rates."}
+            Enter your {market.code === "US" ? "ZIP code" : "postcode"} to
+            verify your delivery area before checkout.
           </p>
         )}
+
+        {preview && previewMarketQuote ? (
+          <p className="rounded-[2px] border border-rule bg-paper px-2.5 py-1.5 font-measurement text-[11px] text-ink-muted">
+            Read-only preview (Phase 2 multi-currency engine):{" "}
+            <strong className="text-ink">
+              {formatCurrencyMinor(
+                previewMarketQuote.grandTotalMinor,
+                previewMarketQuote.currency
+              )}{" "}
+              {previewMarketQuote.currency}
+            </strong>{" "}
+            ({previewMarketQuote.taxLabel})
+          </p>
+        ) : null}
       </div>
 
-      {/* Delivery Speed Selector (De-jargonized) */}
+      {/* Delivery Speed Selector (De-jargonized, Authoritative USD) */}
       <fieldset className="space-y-2.5">
         <legend className="text-xs font-semibold text-ink">
           Choose delivery
         </legend>
 
         <div className="grid gap-2.5">
-          {/* Standard Delivery */}
           <label
             htmlFor="pdp-ship-sea"
             className={cn(
@@ -271,26 +298,20 @@ export function DdpCheckoutPanel({
                   <span>Standard Delivery</span>
                 </span>
                 <span className="font-measurement text-sm font-semibold text-ink">
-                  {formatCurrencyMinor(
-                    quote.shippingStandardMinor,
-                    quote.currency
-                  )}
+                  {formatUsd(standardCalc.subtotalUsd)}
                 </span>
               </div>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2 font-measurement text-xs text-ink-muted">
-                <span>{quote.standardTransitLabel}</span>
-                {expressDeltaMinor > 0 ? (
+                <span>20–35 days after dispatch · Tracked door-to-door</span>
+                {calc.airSavingsWithSeaUsd > 0 ? (
                   <span className="font-medium text-forest">
-                    Save{" "}
-                    {formatCurrencyMinor(expressDeltaMinor, quote.currency)} vs
-                    Express
+                    Save {formatUsd(calc.airSavingsWithSeaUsd)} vs Express
                   </span>
                 ) : null}
               </div>
             </div>
           </label>
 
-          {/* Express Delivery */}
           <label
             htmlFor="pdp-ship-air"
             className={cn(
@@ -316,29 +337,26 @@ export function DdpCheckoutPanel({
                   <span>Express Delivery</span>
                 </span>
                 <span className="font-measurement text-sm font-semibold text-ink">
-                  {formatCurrencyMinor(
-                    quote.shippingExpressMinor,
-                    quote.currency
-                  )}
+                  {formatUsd(expressCalc.subtotalUsd)}
                 </span>
               </div>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2 font-measurement text-xs text-ink-muted">
-                <span>{quote.expressTransitLabel}</span>
-                <span>Fastest restock</span>
+                <span>8–12 business days after dispatch · Fastest restock</span>
+                <span>{formatUsd(expressCalc.landedPerPieceAvgUsd, 2)}/pc</span>
               </div>
             </div>
           </label>
         </div>
       </fieldset>
 
-      {/* Quantity & Live Estimated Breakdown */}
+      {/* Quantity & Authoritative Order Breakdown */}
       <div className="space-y-3 rounded-[2px] border border-rule bg-paper-raised p-3.5">
         <div className="flex items-center justify-between gap-4 border-b border-rule pb-3">
           <span
             id="pdp-qty-label"
             className="text-xs font-semibold text-ink"
           >
-            Bales ({totalWeightKg} kg total)
+            Bales ({calc.totalWeightKg} kg total)
           </span>
           <div
             role="group"
@@ -380,39 +398,31 @@ export function DdpCheckoutPanel({
         <dl className="space-y-1.5 text-xs">
           <div className="flex items-center justify-between gap-2">
             <dt className="text-ink-muted">
-              Product {quote.pricesIncludeTax ? "(VAT incl.)" : "(pre-tax)"}
+              Bale &amp;{" "}
+              {selectedSpeed === "express"
+                ? "Express Delivery"
+                : "Standard Delivery"}
             </dt>
             <dd className="font-measurement font-medium text-ink">
-              {formatCurrencyMinor(quote.productSubtotalMinor, quote.currency)}
+              {formatUsd(baseSubtotalUsd)}
             </dd>
           </div>
           <div className="flex items-center justify-between gap-2">
             <dt className="text-ink-muted">
-              {selectedSpeed === "express"
-                ? "Express Delivery"
-                : "Standard Delivery"}
-              {quote.remoteSurchargeMinor > 0 ? " (incl. remote area)" : ""}
+              Destination routing ({market.name})
             </dt>
             <dd className="font-measurement font-medium text-ink">
-              {formatCurrencyMinor(quote.selectedShippingMinor, quote.currency)}
-            </dd>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <dt className="text-ink-muted">{quote.taxLabel}</dt>
-            <dd className="font-measurement font-medium text-ink">
-              {quote.pricesIncludeTax
-                ? formatCurrencyMinor(quote.taxAmountMinor, quote.currency)
-                : quote.postal.valid
-                  ? formatCurrencyMinor(quote.taxAmountMinor, quote.currency)
-                  : "—"}
+              {regionAdjustmentTotal === 0
+                ? "Included ($0)"
+                : `+${formatUsd(regionAdjustmentTotal)}`}
             </dd>
           </div>
           <div className="flex items-baseline justify-between gap-2 border-t border-rule pt-2 text-sm">
-            <dt className="font-semibold text-ink">Estimated total</dt>
+            <dt className="font-semibold text-ink">Total</dt>
             <dd className="font-measurement font-semibold text-ink">
-              {formatCurrencyMinor(quote.grandTotalMinor, quote.currency)}{" "}
+              {formatUsd(calc.subtotalUsd)}{" "}
               <span className="text-[11px] font-normal text-ink-muted">
-                {quote.currency}
+                USD
               </span>
             </dd>
           </div>
@@ -420,11 +430,11 @@ export function DdpCheckoutPanel({
       </div>
 
       {/* 200 kg+ Notice */}
-      {totalWeightKg >= 200 ? (
+      {calc.totalWeightKg >= 200 ? (
         <div className="rounded-[2px] border border-forest bg-forest-soft px-3.5 py-2.5 text-xs text-forest">
           Your selection reaches{" "}
           <span className="font-measurement font-semibold">
-            {totalWeightKg} kg
+            {calc.totalWeightKg} kg
           </span>{" "}
           — eligible for custom wholesale pallet pricing on{" "}
           <Link
@@ -453,8 +463,8 @@ export function DdpCheckoutPanel({
                 : isOutOfStock
                   ? "Sold out"
                   : preview
-                    ? `Preview checkout · ${formatCurrencyMinor(quote.grandTotalMinor, quote.currency)}`
-                    : `Buy now · ${formatCurrencyMinor(quote.grandTotalMinor, quote.currency)}`}
+                    ? `Preview checkout · ${formatUsd(calc.subtotalUsd)} USD`
+                    : `Buy now · ${formatUsd(calc.subtotalUsd)} USD`}
             </span>
           </span>
           {!isPaused && !isOutOfStock ? (
@@ -486,7 +496,7 @@ export function DdpCheckoutPanel({
           caption={
             preview
               ? "Planned payment methods via Oceanpayment (preview mode)"
-              : "Oceanpayment hosted checkout · Local currency & tax confirmed at checkout"
+              : "Oceanpayment hosted checkout · Total matches checkout in USD"
           }
         />
 
@@ -507,8 +517,8 @@ export function DdpCheckoutPanel({
               aria-hidden="true"
             />
             <span>
-              Tracked door-to-door delivery with transparent pricing calculated
-              from your destination and postal code.
+              Tracked door-to-door delivery with transparent pricing confirmed
+              before payment.
             </span>
           </li>
         </ul>

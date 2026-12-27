@@ -5,6 +5,7 @@ import {
   DefaultSearchPlugin,
   LanguageCode,
   VendureConfig,
+  defaultOrderProcess,
   defaultShippingCalculator,
   defaultShippingEligibilityChecker,
   dummyPaymentHandler,
@@ -22,6 +23,49 @@ import {
   zipForwarderShippingCalculator,
 } from "./plugins/zip-freight-tax/zip-shipping.calculator";
 
+export const DEV_PLACEHOLDER_SECRETS = new Set([
+  "superadmin",
+  "dev-only-change-in-railway",
+  "replace-with-64-char-random-hex",
+  "change-me-strong-password",
+]);
+
+/**
+ * Fails closed at startup in production if required database, admin, or cookie
+ * secrets are missing or still set to development placeholders.
+ */
+export function assertProductionConfig(
+  env: Record<string, string | undefined> = process.env
+): void {
+  const isProd = env.APP_ENV === "prod" || env.NODE_ENV === "production";
+  if (!isProd) return;
+
+  const missing: string[] = [];
+  const checkRequired = (key: string) => {
+    const val = env[key]?.trim() ?? "";
+    if (!val || DEV_PLACEHOLDER_SECRETS.has(val)) {
+      missing.push(key);
+    }
+  };
+
+  checkRequired("DATABASE_URL");
+  checkRequired("SUPERADMIN_USERNAME");
+  checkRequired("SUPERADMIN_PASSWORD");
+  checkRequired("COOKIE_SECRET");
+
+  if ((env.COOKIE_SECRET?.trim().length ?? 0) < 32) {
+    missing.push("COOKIE_SECRET (min 32 chars)");
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Refusing to start Vendure in production with missing or placeholder configuration: ${missing.join(", ")}`
+    );
+  }
+}
+
+assertProductionConfig(process.env);
+
 const IS_PROD =
   process.env.APP_ENV === "prod" || process.env.NODE_ENV === "production";
 const PORT = Number.parseInt(process.env.PORT || "3000", 10);
@@ -34,9 +78,22 @@ const corsOrigins = (
   .map((o) => o.trim())
   .filter(Boolean);
 
+// Live Oceanpayment handler stays isolated behind explicit OCEANPAYMENT_ENABLED=true
 const paymentHandlers = IS_PROD
-  ? [oceanpaymentHandler]
+  ? process.env.OCEANPAYMENT_ENABLED === "true"
+    ? [oceanpaymentHandler]
+    : []
   : [dummyPaymentHandler, oceanpaymentHandler];
+
+const dbSslConfig =
+  process.env.DATABASE_SSL === "true"
+    ? {
+        ssl: {
+          rejectUnauthorized:
+            process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false",
+        },
+      }
+    : {};
 
 export const config: VendureConfig = {
   apiOptions: {
@@ -79,12 +136,10 @@ export const config: VendureConfig = {
     url:
       process.env.DATABASE_URL ||
       "postgres://postgres:postgres@localhost:5432/realismthrift",
-    synchronize: process.env.DB_SYNCHRONIZE === "true",
+    synchronize: !IS_PROD && process.env.DB_SYNCHRONIZE === "true",
     migrations: [path.join(__dirname, "./migrations/*.+(js|ts)")],
     logging: false,
-    ...(process.env.DATABASE_SSL === "true"
-      ? { ssl: { rejectUnauthorized: false } }
-      : {}),
+    ...dbSslConfig,
   },
   paymentOptions: {
     paymentMethodHandlers: paymentHandlers,
@@ -103,7 +158,7 @@ export const config: VendureConfig = {
     taxLineCalculationStrategy: new MarketAwareTaxLineCalculationStrategy(),
   },
   orderOptions: {
-    process: [baleInspectionOrderProcess],
+    process: [defaultOrderProcess, baleInspectionOrderProcess],
   },
   customFields: {
     ProductVariant: [

@@ -32,6 +32,10 @@ export class BaleInspectionRecord extends VendureEntity {
   @Column({ type: "varchar" })
   skuCode: string;
 
+  /** Number of bales in this order line covered by this inspection video */
+  @Column({ type: "int", default: 1 })
+  coveredQuantity: number;
+
   @Column({ type: "int", default: 1 })
   videoVersion: number;
 
