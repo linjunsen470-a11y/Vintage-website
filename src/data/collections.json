@@ -1,0 +1,72 @@
+{
+  "heroSlides": [
+    {
+      "id": "hero-1",
+      "title": "One-of-One Archival Staples",
+      "subtitle": "Heavyweight leather, raw denim, and 90s fleece — flat-measured in inches & cm.",
+      "ctaLabel": "Shop New Arrivals",
+      "ctaHref": "/shop?collection=new-arrivals",
+      "image": "/images/hero/hero-boutique-rack.jpg"
+    },
+    {
+      "id": "hero-2",
+      "title": "Workwear & Outerwear Edit",
+      "subtitle": "Curated coats, shearling bombers, and rigid Type III denim built to last decades.",
+      "ctaLabel": "Explore Outerwear",
+      "ctaHref": "/shop?collection=outerwear-archive",
+      "image": "/images/hero/hero-store-display.jpg"
+    },
+    {
+      "id": "hero-3",
+      "title": "Denim, Flannels & Everyday Caps",
+      "subtitle": "Hand-checked for fabric weight, patina, and honest condition grades.",
+      "ctaLabel": "Shop Bestsellers",
+      "ctaHref": "/shop?collection=bestsellers",
+      "image": "/images/hero/hero-denim-wall.jpg"
+    }
+  ],
+  "collections": [
+    {
+      "slug": "bestsellers",
+      "title": "Bestsellers",
+      "description": "High-demand 90s silhouettes that sell out first — boxy hoodies, rigid denim, leather moto jackets, and timeless leather bags.",
+      "coverImage": "/images/outerwear/black-leather-biker.jpg"
+    },
+    {
+      "slug": "new-arrivals",
+      "title": "New Arrivals",
+      "description": "Fresh one-of-one pieces steam-cleaned, photographed, and bench-measured this week.",
+      "coverImage": "/images/hero/hero-boutique-rack.jpg"
+    },
+    {
+      "slug": "outerwear-archive",
+      "title": "Outerwear Archive",
+      "description": "Distressed shearling, heavyweight leather bombers, and raw indigo Type III truckers.",
+      "coverImage": "/images/outerwear/shearling-leather-jackets.jpg"
+    },
+    {
+      "slug": "denim-workwear",
+      "title": "Denim & Workwear",
+      "description": "Non-stretch 90s straight-leg jeans, double-knee duck canvas carpenters, and surplus ripstop cargos.",
+      "coverImage": "/images/denim/indigo-buttonfly-detail.jpg"
+    },
+    {
+      "slug": "tops-knitwear",
+      "title": "Hoodies, Knits & Flannels",
+      "description": "440–460 gsm boxy fleece, 80s wool Fair Isle sweaters, and heavyweight brushed plaid overshirts.",
+      "coverImage": "/images/tops-knitwear/fairisle-wool-sweater.jpg"
+    },
+    {
+      "slug": "sportswear-90s",
+      "title": "90s Sportswear",
+      "description": "Crinkle nylon colorblock anoraks and full-zip athletic fleeces cut for easy layering.",
+      "coverImage": "/images/sportswear/colorblock-anorak-windbreaker.jpg"
+    },
+    {
+      "slug": "accessories",
+      "title": "Bags & Accessories",
+      "description": "Aged brass-clasp satchels, washed twill dad caps, bridle leather belts, and 90s wire frames.",
+      "coverImage": "/images/accessories/vintage-leather-satchel.jpg"
+    }
+  ]
+}

@@ -31,21 +31,15 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
     default:
-      "Realism Thrift Global — Shop Vintage Hoodies & Trousers by the Bale",
-    template: "%s | Realism Thrift Global",
+      "RealismThrift Archive — One-of-One Vintage Outerwear, Denim & Fleece",
+    template: "%s | RealismThrift Archive",
   },
   description:
-    "Factory-direct vintage hoodie and trouser bales graded by flat-laid US/EU measurements. Trial bales from 15 kg, Air & Sea-Truck DDP landed pricing, and pre-shipment video approval.",
+    "Shop vintage leather, denim, fleece and accessories from the 80s through Y2K. Measured in inches and centimetres, with wear notes for every piece.",
   openGraph: {
     type: "website",
-    siteName: "Realism Thrift Global",
-    title:
-      "Realism Thrift Global — Shop Vintage Hoodies & Trousers by the Bale",
-    description:
-      "Transparent vintage wholesale from our Mainland China sorting floor. Measured US/EU sizing, Air & Sea-Truck DDP calculator, and pre-shipment video sign-off.",
-    images: [
-      { url: "/images/hero-bale-warehouse.jpg", width: 1400, height: 1050 },
-    ],
+    siteName: "RealismThrift Archive",
+    images: ["/images/hero/hero-boutique-rack.jpg"],
   },
 };
 
