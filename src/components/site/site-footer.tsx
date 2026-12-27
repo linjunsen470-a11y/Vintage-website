@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MessageCircle } from "lucide-react";
 import { buildWhatsAppUrl } from "@/lib/catalog";
+import { PaymentBadges } from "@/components/site/payment-badges";
 
 export function SiteFooter() {
   const whatsappUrl = buildWhatsAppUrl(
@@ -21,7 +22,8 @@ export function SiteFooter() {
               shops, market sellers, and 200 kg+ wholesale importers.
             </p>
             <p className="mt-4 font-measurement text-xs text-ink-muted">
-              Export Facility · Baiyun District, Guangzhou, China · DDP to US / EU / UK
+              Export Facility · Baiyun District, Guangzhou, China · DDP to US /
+              EU / UK
             </p>
           </div>
 
@@ -44,8 +46,16 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
-                <Link href="/bales?category=trousers" className="hover:text-forest">
+                <Link
+                  href="/bales?category=trousers"
+                  className="hover:text-forest"
+                >
                   Workwear &amp; Denim Trousers
+                </Link>
+              </li>
+              <li>
+                <Link href="/bales?saved=1" className="hover:text-forest">
+                  Saved Bales
                 </Link>
               </li>
             </ul>
@@ -56,6 +66,11 @@ export function SiteFooter() {
               Buyer Resources
             </h2>
             <ul className="mt-3 space-y-2.5 text-sm text-ink-muted">
+              <li>
+                <Link href="/checkout" className="hover:text-forest">
+                  Express Bale Checkout
+                </Link>
+              </li>
               <li>
                 <Link href="/guide" className="hover:text-forest">
                   US/EU Sizing &amp; DDP Guide
@@ -102,13 +117,23 @@ export function SiteFooter() {
           </div>
         </div>
 
-        <div className="mt-6 flex flex-col gap-3 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between">
-          <p className="font-measurement">
-            © {new Date().getFullYear()} realismthriftglobal.com · Factory-Direct Vintage Export
-          </p>
-          <p className="font-measurement">
-            Air DDP 8–12d · Sea-Truck DDP 20–35d · Pre-Shipment Video Sign-Off
-          </p>
+        {/* Accepted Payments & Archival Colophon */}
+        <div className="mt-6 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1 text-xs text-ink-muted">
+            <p className="font-measurement">
+              © {new Date().getFullYear()} realismthriftglobal.com ·
+              Factory-Direct Vintage Export
+            </p>
+            <p className="font-measurement text-[11px]">
+              Air DDP 8–12d · Sea-Truck DDP 20–35d · Pre-Shipment Video Sign-Off
+            </p>
+          </div>
+
+          <PaymentBadges
+            size="sm"
+            showOceanpaymentNote
+            className="lg:items-end"
+          />
         </div>
       </div>
     </footer>

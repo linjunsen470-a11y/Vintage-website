@@ -12,6 +12,7 @@ export interface OceanpaymentConfig {
   terminal: string;
   secureCode: string;
   apiUrl: string;
+  methods?: string;
 }
 
 function splitBuyerName(fullName: string): {
@@ -173,7 +174,7 @@ export class OceanpaymentProvider implements PaymentProvider {
       signValue,
       backUrl,
       noticeUrl,
-      methods: "Credit Card",
+      methods: this.config.methods || "Credit Card",
       pages: "0",
       order_number: input.orderNumber,
       order_currency: input.currency,

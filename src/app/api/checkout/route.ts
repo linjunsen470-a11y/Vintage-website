@@ -278,6 +278,8 @@ export async function POST(request: Request) {
       approvalToken,
       approvalUrl: approvalPath,
       paymentRedirectUrl: session.paymentRedirectUrl,
+      gatewayActionUrl: session.gatewayActionUrl,
+      gatewayFormFields: session.gatewayFormFields,
       emailSent: emailResult.sent,
       storageMode,
     };

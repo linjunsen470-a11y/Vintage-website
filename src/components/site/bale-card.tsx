@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Package, Scale, ShieldCheck } from "lucide-react";
+import { ArrowRight, Package, Scale, ShieldCheck } from "lucide-react";
+import { SaveBaleButton } from "@/components/site/save-bale-button";
 import { Badge } from "@/components/ui/badge";
 import {
   calculateDdpPricing,
@@ -40,9 +41,11 @@ export function BaleCard({
   const airCalc = calculateDdpPricing(bale, "air_ddp", region, 1);
   const activeCalc = shippingMethod === "air_ddp" ? airCalc : seaCalc;
   const lowStock = bale.stockCount <= 5;
+  const detailHref = `/bales/${bale.slug}?region=${region}&ship=${shippingMethod}`;
+  const checkoutHref = `/checkout?slug=${encodeURIComponent(bale.slug)}&region=${region}&ship=${shippingMethod}`;
 
   return (
-    <article className="flex flex-col border border-rule bg-paper-ledger transition-colors hover:border-ink">
+    <article className="group flex flex-col border border-rule bg-paper-ledger transition-colors hover:border-ink">
       <div className="flex items-center justify-between gap-2 border-b border-rule px-4 py-2.5">
         <span className="font-measurement text-xs font-medium text-ink">
           {bale.skuCode}
@@ -63,25 +66,30 @@ export function BaleCard({
         </div>
       </div>
 
-      <Link
-        href={`/bales/${bale.slug}`}
-        className="block overflow-hidden border-b border-rule bg-paper-raised focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-forest"
-      >
-        <Image
-          src={bale.heroImage}
-          alt={`${bale.title} — ${bale.weightKg} kg graded vintage bale`}
-          width={1152}
-          height={864}
-          priority={priorityImage}
-          className="aspect-[4/3] w-full object-cover"
-        />
-      </Link>
+      <div className="relative overflow-hidden border-b border-rule bg-paper-raised">
+        <Link
+          href={detailHref}
+          className="block focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-forest"
+        >
+          <Image
+            src={bale.heroImage}
+            alt={`${bale.title} — ${bale.weightKg} kg graded vintage bale`}
+            width={1152}
+            height={864}
+            priority={priorityImage}
+            className="aspect-[4/3] w-full object-cover motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-[1.03]"
+          />
+        </Link>
+        <div className="absolute top-2.5 right-2.5">
+          <SaveBaleButton slug={bale.slug} title={bale.title} />
+        </div>
+      </div>
 
       <div className="flex flex-1 flex-col p-4 sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <h3 className="font-serif text-xl leading-snug font-medium text-ink">
             <Link
-              href={`/bales/${bale.slug}`}
+              href={detailHref}
               className="hover:text-forest focus-visible:outline-2 focus-visible:outline-forest"
             >
               {bale.title}
@@ -167,19 +175,26 @@ export function BaleCard({
           </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-between gap-3 pt-1">
-          <p className="font-measurement text-xs text-ink-muted">
-            Selected:{" "}
-            <span className="font-medium text-ink">
-              {formatUsd(activeCalc.unitTotalUsd)}
-            </span>
-          </p>
+        <div className="mt-4 flex items-center justify-between gap-2 pt-1">
           <Link
-            href={`/bales/${bale.slug}`}
-            className="inline-flex min-h-10 items-center justify-center rounded-[2px] border border-ink bg-transparent px-4 py-2 text-xs font-medium text-ink transition-colors hover:bg-forest hover:border-forest hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+            href={detailHref}
+            className="inline-flex min-h-10 flex-1 items-center justify-center rounded-[2px] border border-ink bg-transparent px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-paper-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
           >
-            Inspect bale manifest
+            Inspect manifest
           </Link>
+          {bale.stockCount > 0 ? (
+            <Link
+              href={checkoutHref}
+              className="inline-flex min-h-10 items-center justify-center gap-1 rounded-[2px] border border-forest bg-forest px-3.5 py-2 text-xs font-medium text-paper transition-colors hover:bg-forest-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+            >
+              <span>Checkout {formatUsd(activeCalc.unitTotalUsd)}</span>
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Link>
+          ) : (
+            <span className="inline-flex min-h-10 items-center justify-center rounded-[2px] border border-rule bg-paper-raised px-3.5 py-2 font-measurement text-xs text-ink-muted">
+              Sold out
+            </span>
+          )}
         </div>
       </div>
     </article>

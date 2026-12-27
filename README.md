@@ -5,9 +5,10 @@ Factory-direct vintage hoodie and trouser bale storefront built on Next.js App R
 ## Architecture Overview
 
 ### Storefront & Portals
-- `/` — Archival editorial landing page, factory trust bar, featured bale grid, flat-laid US/EU grading breakdown, unboxing video evidence wall, and trial-to-200 kg+ bulk credit pathway
-- `/bales` — Filterable catalog of 12 curated hoodie, trouser, and starter split bales (15–20 kg trial, 25 kg style, 45 kg standard) with live Sea-Truck vs Air DDP per-piece toggle
-- `/bales/[slug]` — Bale specification dossier with live Air DDP (8–12d) vs Sea-Truck DDP (20–35d) landed `$/pc` calculator, flat-laid US/EU sizing distribution, mandatory WhatsApp checkout, and 200 kg+ bulk upgrade strip
+- `/` — Archival editorial landing page, factory trust bar, featured bale grid, flat-laid US/EU grading breakdown, unboxing video evidence wall, payment badges, and trial-to-200 kg+ bulk credit pathway
+- `/bales` — Filterable, searchable, and sortable catalog of 12 curated hoodie, trouser, and starter split bales (15–20 kg trial, 25 kg style, 45 kg standard) with on-device saved bales and live Sea-Truck vs Air DDP per-piece toggle
+- `/bales/[slug]` — Bale specification dossier with mobile-first DDP buy box, live Air DDP (8–12d) vs Sea-Truck DDP (20–35d) landed `$/pc` calculator, payment badges, flat-laid US/EU sizing distribution, and direct handoff to `/checkout`
+- `/checkout` — Dedicated Shopify-style two-column checkout experience (distraction-free header, mobile collapsible order summary accordion, structured autofill DDP delivery address, mandatory WhatsApp for video delivery, Oceanpayment PCI-DSS hosted terminal handoff panel with payment badges, billing address toggle, and order confirmation view)
 - `/bulk` — 200 kg+ bulk wholesale tiers, illustrative trial credit subject to manual verification, and direct bulk inquiry form
 - `/guide` — Measured US/EU flat-lay sizing tables (pit-to-pit & waist), grading rules, and Air vs Sea-Truck DDP customs guide
 - `/approve/[token]` — Exclusive anti-chargeback pre-shipment inspection video sign-off portal recording UTC timestamp, buyer IP, and User-Agent into D1 (`demo-lot-260408` available for preview)
@@ -48,7 +49,7 @@ No external cloud credentials are required to run locally or build the Worker bu
    - `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `ADMIN_NOTIFY_EMAIL`
    - `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
    - `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` (protect `/admin` and `/api/admin/*` in Cloudflare Zero Trust)
-   - `PAYMENT_PROVIDER=oceanpayment`, `OCEANPAYMENT_ACCOUNT`, `OCEANPAYMENT_TERMINAL`, `OCEANPAYMENT_SECURE_CODE` (when ready for live Oceanpayment checkout)
+   - `PAYMENT_PROVIDER=oceanpayment`, `OCEANPAYMENT_ENV=sandbox|production`, `OCEANPAYMENT_ACCOUNT`, `OCEANPAYMENT_TERMINAL`, `OCEANPAYMENT_SECURE_CODE`, `OCEANPAYMENT_METHODS`, `OCEANPAYMENT_API_URL` (when ready for live Oceanpayment checkout)
 
 ## Verification
 

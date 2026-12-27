@@ -26,11 +26,14 @@ import { Badge } from "@/components/ui/badge";
 import { BaleGallery } from "@/components/bale/bale-gallery";
 import { SizeDistributionCard } from "@/components/bale/size-distribution-card";
 import { DdpCheckoutPanel } from "@/components/bale/ddp-checkout-panel";
+import { SaveBaleButton } from "@/components/site/save-bale-button";
+import type { DestinationRegion, ShippingMethod } from "@/lib/catalog";
 
 export const dynamic = "force-dynamic";
 
 interface BaleDetailPageProps {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
 export async function generateMetadata({
@@ -72,8 +75,11 @@ function getRelatedBales(
   return [...sameCategory, ...others].slice(0, 3);
 }
 
-export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
-  const { slug } = await params;
+export default async function BaleDetailPage({
+  params,
+  searchParams,
+}: BaleDetailPageProps) {
+  const [{ slug }, query] = await Promise.all([params, searchParams]);
   const [{ item: product }, { items: activeProducts }] = await Promise.all([
     getProductBySlug(slug),
     listProducts(),
@@ -83,12 +89,19 @@ export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
     notFound();
   }
 
+  const rawRegion = Array.isArray(query.region) ? query.region[0] : query.region;
+  const rawShip = Array.isArray(query.ship) ? query.ship[0] : query.ship;
+  const initialRegion: DestinationRegion =
+    rawRegion === "EU" || rawRegion === "UK" ? rawRegion : "US";
+  const initialShipping: ShippingMethod =
+    rawShip === "air_ddp" ? "air_ddp" : "sea_truck_ddp";
+
   const matchingClip = UNBOXING_EVIDENCE_CLIPS.find(
     (clip) => clip.id === product.unboxingClipId
   );
   const relatedBales = getRelatedBales(product, activeProducts);
-  const airUs = calculateDdpPricing(product, "air_ddp", "US", 1);
-  const seaUs = calculateDdpPricing(product, "sea_truck_ddp", "US", 1);
+  const airUs = calculateDdpPricing(product, "air_ddp", initialRegion, 1);
+  const seaUs = calculateDdpPricing(product, "sea_truck_ddp", initialRegion, 1);
 
   return (
     <div className="flex min-h-dvh flex-col bg-paper text-ink">
@@ -118,17 +131,21 @@ export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
 
         {/* Archival Lot Masthead */}
         <header className="border-b border-rule-strong pb-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="ink">{product.skuCode}</Badge>
-            <Badge variant="forest">{getTierLabel(product.tier)}</Badge>
-            <Badge variant="default">{product.grade}</Badge>
-            {product.stockCount > 0 ? (
-              <span className="font-measurement text-xs text-ink-muted">
-                {product.stockCount} bales staged in Guangzhou
-              </span>
-            ) : (
-              <Badge variant="stamp">Sold Out · Restocking</Badge>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="ink">{product.skuCode}</Badge>
+              <Badge variant="forest">{getTierLabel(product.tier)}</Badge>
+              <Badge variant="default">{product.grade}</Badge>
+              {product.stockCount > 0 ? (
+                <span className="font-measurement text-xs text-ink-muted">
+                  {product.stockCount} bales staged in Guangzhou
+                </span>
+              ) : (
+                <Badge variant="stamp">Sold Out · Restocking</Badge>
+              )}
+            </div>
+
+            <SaveBaleButton slug={product.slug} title={product.title} showLabel />
           </div>
 
           <h1 className="mt-3 font-serif text-3xl font-medium tracking-tight text-ink sm:text-4xl">
@@ -139,12 +156,27 @@ export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
           </p>
         </header>
 
-        {/* Main 2-Column Archival Layout */}
-        <div className="mt-8 grid gap-10 lg:grid-cols-12">
-          {/* Left Column: Gallery, Spec Sheet, Highlights, Sizing & Inspection */}
-          <div className="space-y-10 lg:col-span-7">
+        {/* Main 2-Column Archival Layout (Mobile: Gallery -> Buy Box -> Spec Sheet; Desktop: 7/5 Sticky Split) */}
+        <div className="mt-8 grid gap-10 lg:grid-cols-12 lg:items-start">
+          {/* Gallery */}
+          <div className="lg:col-span-7">
             <BaleGallery product={product} unboxingClip={matchingClip} />
+          </div>
 
+          {/* Sticky DDP Calculator & Checkout Launchpad (Above specs on mobile!) */}
+          <div className="lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1">
+            <div className="lg:sticky lg:top-28">
+              <DdpCheckoutPanel
+                key={`${slug}-${initialRegion}-${initialShipping}`}
+                product={product}
+                initialRegion={initialRegion}
+                initialShipping={initialShipping}
+              />
+            </div>
+          </div>
+
+          {/* Editorial Spec Sheet, Sizing & Inspection Protocol */}
+          <div className="space-y-10 lg:col-span-7">
             {/* Editorial Spec Sheet */}
             <section
               aria-labelledby="spec-sheet-heading"
@@ -324,13 +356,6 @@ export default async function BaleDetailPage({ params }: BaleDetailPageProps) {
                 </Link>
               </div>
             </section>
-          </div>
-
-          {/* Right Column: Sticky DDP Calculator & Checkout Panel */}
-          <div className="lg:col-span-5">
-            <div className="lg:sticky lg:top-28 lg:self-start">
-              <DdpCheckoutPanel product={product} />
-            </div>
           </div>
         </div>
 

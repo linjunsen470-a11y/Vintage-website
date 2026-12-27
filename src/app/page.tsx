@@ -8,6 +8,7 @@ import {
   Video,
 } from "lucide-react";
 import { BaleCard } from "@/components/site/bale-card";
+import { PaymentBadges } from "@/components/site/payment-badges";
 import { SiteFooter } from "@/components/site/site-footer";
 import { SiteHeader } from "@/components/site/site-header";
 import { UnboxingWall } from "@/components/site/unboxing-wall";
@@ -221,6 +222,15 @@ export default async function HomePage() {
                     </dd>
                   </div>
                 </dl>
+
+                <div className="border-t border-rule bg-paper-raised px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-measurement text-[11px] text-ink-muted">
+                      SSL · Oceanpayment Ready
+                    </span>
+                    <PaymentBadges size="sm" />
+                  </div>
+                </div>
               </div>
             </div>
           </div>

@@ -181,6 +181,15 @@ dialog::backdrop {
   container-type: inline-size;
 }
 
+/* Native <details> mobile order summary chevron (Modern Web Guidance) */
+.checkout-summary-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.checkout-summary-accordion[open] .checkout-summary-chevron {
+  transform: rotate(180deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

@@ -17,6 +17,8 @@ interface BalesPageProps {
   searchParams: Promise<{
     category?: string | string[];
     tier?: string | string[];
+    q?: string | string[];
+    saved?: string | string[];
   }>;
 }
 
@@ -32,6 +34,8 @@ export default async function BalesPage({ searchParams }: BalesPageProps) {
   ]);
   const initialCategory = firstParam(resolved.category);
   const initialTier = firstParam(resolved.tier);
+  const initialQuery = firstParam(resolved.q)?.trim() ?? "";
+  const initialSavedOnly = firstParam(resolved.saved) === "1";
 
   return (
     <div className="flex min-h-dvh flex-col bg-paper text-ink">
@@ -46,13 +50,18 @@ export default async function BalesPage({ searchParams }: BalesPageProps) {
                   Guangzhou Export Floor · Live Bale Ledger
                 </span>
                 <h1 className="mt-2 font-serif text-4xl font-medium text-ink sm:text-5xl">
-                  Vintage hoodie and trouser bale catalog
+                  {initialSavedOnly
+                    ? "Saved vintage bales"
+                    : initialQuery
+                      ? `Bale search: “${initialQuery}”`
+                      : "Vintage hoodie and trouser bale catalog"}
                 </h1>
                 <p className="mt-3 text-base leading-relaxed text-ink-muted">
                   Twelve active export SKUs across Trial (15–20 kg), Style (25
                   kg), and Standard (45 kg) formats. Switch between Sea-Truck
                   DDP and Air DDP below to compare door-to-door landed cost per
-                  piece before opening any bale manifest.
+                  piece before opening any bale manifest or proceeding to
+                  checkout.
                 </p>
               </div>
 
@@ -105,10 +114,12 @@ export default async function BalesPage({ searchParams }: BalesPageProps) {
         <section className="py-10 sm:py-12">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <BaleCatalogClient
-              key={`${initialCategory ?? "all"}-${initialTier ?? "all"}`}
+              key={`${initialCategory ?? "all"}-${initialTier ?? "all"}-${initialQuery}-${initialSavedOnly}`}
               bales={activeBales}
               initialCategory={initialCategory}
               initialTier={initialTier}
+              initialQuery={initialQuery}
+              initialSavedOnly={initialSavedOnly}
             />
           </div>
         </section>

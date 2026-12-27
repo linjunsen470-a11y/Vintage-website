@@ -36,6 +36,23 @@ export function isMockWebhookEnabled(env: RuntimeEnv): boolean {
   );
 }
 
+export interface CheckoutGatewayStatus {
+  mode: "oceanpayment" | "mock" | "unconfigured";
+  oceanpaymentReady: boolean;
+  oceanpaymentEnv: "sandbox" | "production";
+}
+
+export function getCheckoutGatewayStatus(
+  env: RuntimeEnv
+): CheckoutGatewayStatus {
+  const provider = getPaymentProvider(env);
+  return {
+    mode: provider ? provider.name : "unconfigured",
+    oceanpaymentReady: isOceanpaymentConfigured(env),
+    oceanpaymentEnv: env.OCEANPAYMENT_ENV ?? "sandbox",
+  };
+}
+
 /**
  * Selects the active PaymentProvider from runtime env without silent downgrade.
  * - PAYMENT_PROVIDER=oceanpayment requires complete Oceanpayment credentials; never falls back to Mock.
@@ -51,6 +68,7 @@ export function getPaymentProvider(env: RuntimeEnv): PaymentProvider | null {
       terminal: env.OCEANPAYMENT_TERMINAL!,
       secureCode: env.OCEANPAYMENT_SECURE_CODE!,
       apiUrl: env.OCEANPAYMENT_API_URL,
+      methods: env.OCEANPAYMENT_METHODS,
     });
   }
 
@@ -86,6 +104,7 @@ export function getWebhookPaymentProvider(
       terminal: env.OCEANPAYMENT_TERMINAL!,
       secureCode: env.OCEANPAYMENT_SECURE_CODE!,
       apiUrl: env.OCEANPAYMENT_API_URL,
+      methods: env.OCEANPAYMENT_METHODS,
     });
   }
 
