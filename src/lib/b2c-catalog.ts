@@ -4,7 +4,7 @@ import edits from "@/data/collections.json";
 export type Piece = (typeof products)[number];
 export const pieces = products.filter((p) => p.active && p.stockCount > 0);
 export const { collections, heroSlides } = edits;
-export const categories = collections.slice(2);
+export const categories = collections.filter((c) => c.navLabel);
 export const collectionUrl = (slug: string) => "/shop?collection=" + slug;
 export const pieceUrl = (p: Piece) => "/shop/" + p.slug;
 export const gradeNotes = {

@@ -20,16 +20,7 @@ import {
 
 const links = [
   ["Shop All", "/shop"],
-  ...categories.map((c, i) => [
-    [
-      "Outerwear",
-      "Denim & Workwear",
-      "Hoodies & Knits",
-      "Sportswear",
-      "Accessories",
-    ][i],
-    collectionUrl(c.slug),
-  ]),
+  ...categories.map((c) => [c.navLabel ?? c.title, collectionUrl(c.slug)]),
   ["Size & Grade Guide", "/shop/guide"],
 ];
 const storageKey = "realism-archive-bag";
@@ -123,27 +114,32 @@ export function ArchiveShell({ children }: { children: ReactNode }) {
     >
       <header className="border-b border-black/10">
         <div className="bg-forest px-1 py-2 text-center text-[10px] font-medium text-white sm:text-xs">
-          Free US shipping $65+ · 1-of-1 archival pieces · 30-day returns
+          Retail demo · Sample pieces and prices · No live orders
         </div>
         <div className="flex h-17 items-center justify-between px-[4%] xl:h-20">
           <button
-            className="h-11 w-11 cursor-pointer xl:hidden"
+            type="button"
+            className="grid size-11 cursor-pointer place-items-center xl:hidden"
             aria-label="Menu"
             onClick={() => open("Menu")}
           >
             <Menu />
           </button>
           <Link
-            href="/"
+            href="/archive"
             className="pt-1 font-serif text-[27px] font-semibold tracking-[-.065em] sm:text-4xl"
           >
             RealismThrift
           </Link>
-          <nav className="hidden gap-[1.6vw] text-sm font-medium xl:flex">
+          <nav className="hidden gap-[1.25vw] text-sm font-medium xl:flex">
             {nav}
+            <Link href="/bales" className="underline underline-offset-4">
+              Shop bales
+            </Link>
           </nav>
           <div className="flex">
             <button
+              type="button"
               aria-label="Search"
               className="grid size-11 cursor-pointer place-items-center"
               onClick={() => open("Search")}
@@ -151,6 +147,7 @@ export function ArchiveShell({ children }: { children: ReactNode }) {
               <Search size={21} />
             </button>
             <button
+              type="button"
               aria-label={"Bag, " + ids.length + " items"}
               className="flex h-11 min-w-11 cursor-pointer items-center justify-center gap-1 text-sm"
               onClick={() => open("Your bag")}
@@ -167,12 +164,13 @@ export function ArchiveShell({ children }: { children: ReactNode }) {
         onClick={(e) => {
           if (e.target === drawer.current) close();
         }}
-        className="fixed inset-y-0 mr-0 ml-auto h-dvh w-full max-w-md! max-h-dvh! bg-paper text-ink backdrop:bg-black/50"
+        className="archive-drawer fixed inset-y-0 mr-0 ml-auto h-dvh w-full max-w-md max-h-dvh overscroll-contain border-0 p-0 bg-paper text-ink backdrop:bg-black/50"
       >
         <div className="min-h-full p-6">
           <div className="mb-6 flex items-center justify-between border-b border-black/20 pb-4">
             <h2 className="text-3xl">{panel}</h2>
             <button
+              type="button"
               aria-label="Close"
               className="grid size-11 cursor-pointer place-items-center"
               onClick={close}
@@ -233,6 +231,7 @@ export function ArchiveShell({ children }: { children: ReactNode }) {
                         {p.tagSize} · ${p.priceUsd}
                       </p>
                       <button
+                        type="button"
                         className="cursor-pointer py-2 text-sm underline"
                         onClick={() => save(ids.filter((i) => i !== p.id))}
                       >

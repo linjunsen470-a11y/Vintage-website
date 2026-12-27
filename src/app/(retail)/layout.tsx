@@ -1,6 +1,20 @@
 import Link from "next/link";
 import { ArchiveShell } from "@/components/retail/archive-shell";
-export const metadata = { robots: { index: false, follow: false } };
+export const metadata = {
+  title: {
+    default:
+      "RealismThrift Archive — One-of-One Vintage Outerwear, Denim & Fleece",
+    template: "%s | RealismThrift Archive",
+  },
+  description:
+    "Shop vintage leather, denim, fleece and accessories from the 80s through Y2K. Measured in inches and centimetres, with wear notes for every piece.",
+  openGraph: {
+    type: "website",
+    siteName: "RealismThrift Archive",
+    images: ["/images/hero/hero-boutique-rack.jpg"],
+  },
+  robots: { index: false, follow: false },
+};
 export default function RetailLayout({
   children,
 }: {
@@ -11,7 +25,7 @@ export default function RetailLayout({
       <main id="main-content">{children}</main>
       <footer className="flex flex-wrap justify-between gap-8 bg-forest px-[5%] py-12 text-sm text-white">
         <div>
-          <Link href="/" className="font-serif text-3xl">
+          <Link href="/archive" className="font-serif text-3xl">
             RealismThrift Archive
           </Link>
           <p className="mt-2">

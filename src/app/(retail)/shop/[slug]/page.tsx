@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { pieces, pieceUrl, archiveOrigin, type Piece } from "@/lib/b2c-catalog";
+import { pieces, archiveOrigin, type Piece } from "@/lib/b2c-catalog";
 import { Cards } from "@/components/retail/cards";
 import { PieceDetails } from "@/components/retail/piece-details";
 
@@ -37,14 +37,6 @@ export default async function Product(props: Props) {
     image: p.galleryImages.map((src) => new URL(src, archiveOrigin).href),
     description: p.subtitle + ". " + p.conditionGrade + ". " + p.flawDisclosure,
     brand: { "@type": "Brand", name: p.brand },
-    offers: {
-      "@type": "Offer",
-      itemCondition: "https://schema.org/UsedCondition",
-      priceCurrency: "USD",
-      price: p.priceUsd.toFixed(2),
-      availability: "https://schema.org/LimitedAvailability",
-      url: new URL(pieceUrl(p), archiveOrigin).href,
-    },
   };
   return (
     <div className="mx-auto max-w-7xl px-[4%] pb-16">

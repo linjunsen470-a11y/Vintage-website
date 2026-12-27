@@ -25,6 +25,7 @@ export function PieceDetails({ piece: p }: { piece: Piece }) {
           <div className="mt-3 flex gap-3">
             {p.galleryImages.map((src, i) => (
               <button
+                type="button"
                 className="relative h-20 w-16 cursor-pointer aria-pressed:ring-2 aria-pressed:ring-forest aria-pressed:ring-offset-2"
                 key={src}
                 aria-label={"View photo " + (i + 1)}
@@ -59,6 +60,7 @@ export function PieceDetails({ piece: p }: { piece: Piece }) {
           <div className="flex border border-forest">
             {["Inches", "CM"].map((label, i) => (
               <button
+                type="button"
                 key={label}
                 aria-pressed={cm === Boolean(i)}
                 className="cursor-pointer px-4 py-2 text-sm aria-pressed:bg-forest aria-pressed:text-white"
@@ -96,7 +98,7 @@ export function PieceDetails({ piece: p }: { piece: Piece }) {
           Size & grade guide
         </Link>
         <p className="mt-6 mb-2 text-center text-sm text-forest">
-          {p.scarcityBadge}
+          Single-piece demo · Photos are illustrative
         </p>
         <AddToBag piece={p} />
         <p className="my-3 text-center text-xs">

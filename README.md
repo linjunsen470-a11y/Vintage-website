@@ -6,6 +6,7 @@ Factory-direct vintage hoodie and trouser bale storefront built on Next.js App R
 
 ### Storefront & Portals
 - `/` — Retail shop with a shoppable hero, selected bales, categories and a link to our wholesale sister site
+- `/archive` — One-of-one retail demo. Browse `/shop`, `/shop/[slug]` and `/shop/guide` with sample data and a local bag. No live orders.
 - `/bales` — Search, saved bales on this device, category and weight filters, delivery quotes and price sorting
 - `/bales/[slug]` — Gallery, region and shipping selection, quantity, payment badges, sizes and grading, with direct handoff to `/checkout`
 - `/checkout` — Dedicated Shopify-style two-column checkout workbench (mobile collapsible order summary, explicit US/UK/EU country selector mapped to DDP freight zones, mandatory WhatsApp, Oceanpayment hosted terminal scaffold with sandbox/production URL consistency guard, and order confirmation view)

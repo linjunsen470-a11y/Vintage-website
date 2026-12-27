@@ -140,7 +140,7 @@
 }
 
 /* Native <dialog> modal scroll containment (Modern Web Guidance) */
-dialog:modal {
+dialog:not(.archive-drawer):modal {
   overscroll-behavior: contain;
   background-color: var(--paper-ledger);
   color: var(--ink);
@@ -150,7 +150,7 @@ dialog:modal {
   max-height: calc(100dvh - 2rem);
 }
 
-dialog::backdrop {
+dialog:not(.archive-drawer)::backdrop {
   background-color: rgba(27, 26, 24, 0.56);
   overflow: hidden;
   overscroll-behavior: contain;

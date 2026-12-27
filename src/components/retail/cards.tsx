@@ -11,7 +11,9 @@ export function Grade({ grade }: { grade: string }) {
           ? "bg-green-100 text-green-900"
           : grade === "Good"
             ? "bg-amber-100 text-amber-950"
-            : "bg-slate-200 text-slate-800")
+            : grade === "Fair (Patina)"
+              ? "bg-stamp/10 text-stamp"
+              : "bg-slate-200 text-slate-800")
       }
     >
       {grade}
@@ -32,7 +34,7 @@ export function Cards({ items }: { items: Piece[] }) {
               className="object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.03]"
             />
             <span className="absolute top-2 left-2 bg-paper/95 px-2 py-1 text-xs">
-              Only 1 left
+              1 of 1 · Sample
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs">

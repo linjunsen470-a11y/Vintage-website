@@ -40,30 +40,35 @@
     },
     {
       "slug": "outerwear-archive",
+      "navLabel": "Outerwear",
       "title": "Outerwear Archive",
       "description": "Distressed shearling, heavyweight leather bombers, and raw indigo Type III truckers.",
       "coverImage": "/images/outerwear/shearling-leather-jackets.jpg"
     },
     {
       "slug": "denim-workwear",
+      "navLabel": "Denim & Workwear",
       "title": "Denim & Workwear",
       "description": "Non-stretch 90s straight-leg jeans, double-knee duck canvas carpenters, and surplus ripstop cargos.",
       "coverImage": "/images/denim/indigo-buttonfly-detail.jpg"
     },
     {
       "slug": "tops-knitwear",
+      "navLabel": "Hoodies & Knits",
       "title": "Hoodies, Knits & Flannels",
       "description": "440–460 gsm boxy fleece, 80s wool Fair Isle sweaters, and heavyweight brushed plaid overshirts.",
       "coverImage": "/images/tops-knitwear/fairisle-wool-sweater.jpg"
     },
     {
       "slug": "sportswear-90s",
+      "navLabel": "Sportswear",
       "title": "90s Sportswear",
       "description": "Crinkle nylon colorblock anoraks and full-zip athletic fleeces cut for easy layering.",
       "coverImage": "/images/sportswear/colorblock-anorak-windbreaker.jpg"
     },
     {
       "slug": "accessories",
+      "navLabel": "Accessories",
       "title": "Bags & Accessories",
       "description": "Aged brass-clasp satchels, washed twill dad caps, bridle leather belts, and 90s wire frames.",
       "coverImage": "/images/accessories/vintage-leather-satchel.jpg"

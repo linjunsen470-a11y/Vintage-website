@@ -54,6 +54,7 @@ export function Hero() {
         </span>
         {[ArrowLeft, ArrowRight].map((Icon, i) => (
           <button
+            type="button"
             key={i}
             aria-label={i ? "Next slide" : "Previous slide"}
             onClick={() =>

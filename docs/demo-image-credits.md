@@ -2,7 +2,7 @@
 
 All 22 images included in `images/` are verified, watermark-free, high-resolution JPEGs from two clean sources:
 1. **Unsplash License (Free to use, no attribution required, watermark-free)** — 19 images downloaded from `images.unsplash.com`
-2. **Owner-authorized RealismThrift repository assets** — 3 denim/workwear images copied from `linjunsen470-a11y/Vintage-website/public/images/` (Dongguan Huihe Realismthrift Trading Co., Ltd.)
+2. **Owner-authorized RealismThrift repository assets** — 3 denim/workwear images reused from `linjunsen470-a11y/Vintage-website/public/images/` (Dongguan Huihe Realismthrift Trading Co., Ltd.)
 
 | Local Path | Resolution | Source / License |
 | :--- | :--- | :--- |
@@ -14,9 +14,9 @@ All 22 images included in `images/` are verified, watermark-free, high-resolutio
 | `images/outerwear/raw-indigo-denim-jacket.jpg` | 1200×1800 | [Unsplash photo-1772985451338-6bbc32aeedf1](https://images.unsplash.com/photo-1772985451338-6bbc32aeedf1) · Unsplash License |
 | `images/outerwear/brown-shearling-bomber.jpg` | 1200×800 | [Unsplash photo-1700168077358-692db90c8b7f](https://images.unsplash.com/photo-1700168077358-692db90c8b7f) · Unsplash License |
 | `images/denim/indigo-buttonfly-detail.jpg` | 1200×1600 | [Unsplash photo-1741941171881-40832346c7fe](https://images.unsplash.com/photo-1741941171881-40832346c7fe) · Unsplash License |
-| `images/denim/denim-corduroy-stack.jpg` | 1152×864 | Repo `public/images/denim-corduroy-stack.jpg` · Owner-authorized demo asset |
-| `images/denim/workwear-duck-trousers.jpg` | 1152×864 | Repo `public/images/trousers-workwear-bale.jpg` · Owner-authorized demo asset |
-| `images/denim/cargo-fatigue-trousers.jpg` | 1152×864 | Repo `public/images/cargo-fatigue-trousers.jpg` · Owner-authorized demo asset |
+| `images/denim-corduroy-stack.jpg` | 1152×864 | Repo `public/images/denim-corduroy-stack.jpg` · Owner-authorized demo asset |
+| `images/trousers-workwear-bale.jpg` | 1152×864 | Repo `public/images/trousers-workwear-bale.jpg` · Owner-authorized demo asset |
+| `images/cargo-fatigue-trousers.jpg` | 1152×864 | Repo `public/images/cargo-fatigue-trousers.jpg` · Owner-authorized demo asset |
 | `images/tops-knitwear/grey-heavyweight-hoodie.jpg` | 1200×1800 | [Unsplash photo-1556821840-3a63f95609a7](https://images.unsplash.com/photo-1556821840-3a63f95609a7) · Unsplash License |
 | `images/tops-knitwear/sand-boxy-hoodie.jpg` | 1200×1800 | [Unsplash photo-1564557287817-3785e38ec1f5](https://images.unsplash.com/photo-1564557287817-3785e38ec1f5) · Unsplash License |
 | `images/tops-knitwear/fairisle-wool-sweater.jpg` | 1200×1200 | [Unsplash photo-1611911813383-67769b37a149](https://images.unsplash.com/photo-1611911813383-67769b37a149) · Unsplash License |
