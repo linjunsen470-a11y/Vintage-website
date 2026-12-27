@@ -48,7 +48,7 @@ async function test() {
     await page.getByText("Bag " + code, { exact: false }).waitFor();
     const call = (action, amount) =>
       page.evaluate(
-        async ({ key, session, action, amount, code }) => {
+        async ({ key, session, action, amount, code, sku }) => {
           const r = await fetch("/api/test", {
             method: "POST",
             headers: {
@@ -56,11 +56,11 @@ async function test() {
               authorization: "Bearer " + key,
               "x-test-session": session,
             },
-            body: JSON.stringify({ action, code, total: amount }),
+            body: JSON.stringify({ action, code, sku, total: amount }),
           });
           return { status: r.status, data: await r.json() };
         },
-        { key, session, action, amount, code },
+        { key, session, action, amount, code, sku },
       );
     assert.equal((await call("pay", total + 1)).status, 409);
     assert.deepEqual((await call("status")).data.cart, cart);

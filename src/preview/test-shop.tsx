@@ -283,7 +283,7 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                             className="payNow"
                             disabled={cart.stock < 1}
                             onClick={() =>
-                              run("pay", { code: cart.code, total: cart.total })
+                              run("pay", { code: cart.code, total: cart.total, sku: cart.sku })
                             }
                           >
                             Simulate payment of {usd(cart.total)}

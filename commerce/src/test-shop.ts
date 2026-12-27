@@ -199,6 +199,7 @@ export function testShop(app: INestApplication) {
             throw Error();
           const variant = order.lines[0].productVariant;
           if (
+            sku !== variant.sku ||
             !bales.some((b) => b.sku === variant.sku) ||
             !variant.enabled ||
             (await stock(tx, variant.id, true)).stock < 1
