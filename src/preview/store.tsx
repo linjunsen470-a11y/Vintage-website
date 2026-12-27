@@ -8,7 +8,7 @@ import {
 } from "../lib/catalog";
 import {
   SUPPORTED_MARKETS,
-  calculateMarketQuote,
+  resolvePostalCode,
   type MarketQuoteResult,
   type DeliverySpeed,
 } from "../lib/market-pricing";
@@ -52,7 +52,9 @@ function matches(p: BaleProduct, s?: Spec) {
 const path = location.pathname.replace(/\/$/, "") || "/";
 const params = new URLSearchParams(location.search);
 type Cart = Record<string, number>;
-type Quote = Omit<MarketQuoteResult, "perPieceAvgMinor">;
+type Quote = Omit<MarketQuoteResult, "perPieceAvgMinor"> & {
+  specs: (Spec & { unitPrice: number })[];
+};
 type Receipt = {
   id: string;
   email: string;
@@ -560,21 +562,13 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
     () => products.filter((p) => cart[p.skuCode] > 0),
     [cart],
   );
-  const local = calculateMarketQuote({
-    countryCode: market.code,
-    postalCode: zip,
-    speed,
-    items: lines.map((p) => ({
-      quantity: cart[p.skuCode],
-      weightKg: p.weightKg,
-      baseProductPriceUsdCents: p.exFactoryUsd * 100,
-    })),
-  });
   const q = new URLSearchParams({ country: market.code, zip, speed });
   for (const p of lines) q.append("item", p.skuCode + ":" + cart[p.skuCode]);
   const key = q.toString();
   const valid =
-    local.postal.valid && lines.length > 0 && /^[a-z0-9 -]{2,12}$/i.test(zip);
+    resolvePostalCode(market.code, zip).valid &&
+    lines.length > 0 &&
+    /^[a-z0-9 -]{2,12}$/i.test(zip);
   useEffect(() => {
     if (!valid) return;
     const controller = new AbortController();
@@ -587,11 +581,29 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
           ]),
         });
         if (!r.ok) throw Error();
-        const quote = await r.json();
+        const quote: Quote = await r.json();
         if (
           !(quote.grandTotalMinor > 0) ||
           quote.specs?.length !== lines.length ||
-          !lines.every((p, i) => matches(p, quote.specs[i]))
+          quote.countryCode !== market.code ||
+          quote.currency !== market.currency ||
+          quote.selectedSpeed !== speed ||
+          quote.pricesIncludeTax !== market.pricesIncludeTax ||
+          !lines.every(
+            (p, i) =>
+              matches(p, quote.specs[i]) &&
+              Number.isSafeInteger(quote.specs[i].unitPrice) &&
+              quote.specs[i].unitPrice > 0,
+          ) ||
+          quote.productSubtotalMinor !==
+            quote.specs.reduce(
+              (sum, spec) => sum + spec.unitPrice * cart[spec.sku],
+              0,
+            ) ||
+          quote.grandTotalMinor !==
+            quote.productSubtotalMinor +
+              quote.selectedShippingMinor +
+              (quote.pricesIncludeTax ? 0 : quote.taxAmountMinor)
         )
           throw Error();
         if (!controller.signal.aborted) setResult({ key, quote });
@@ -603,11 +615,11 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [valid, key, lines]);
+  }, [valid, key, lines, market, speed, cart]);
   const ready = valid && result?.key === key;
-  const quote = (ready && result.quote) || local;
-  const price = (n: number) => money(n, quote.currency);
-  const total = price(quote.grandTotalMinor);
+  const quote = ready ? result.quote : undefined;
+  const price = (n: number) => money(n, market.currency);
+  const total = quote ? price(quote.grandTotalMinor) : "—";
   const person = customer || sample;
   const zone =
     market.code === "US" ? "Brooklyn" : market.code === "GB" ? "London" : "";
@@ -620,7 +632,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   const count = lines.reduce((n, p) => n + cart[p.skuCode], 0);
   function pay(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!ready || !result.quote || pending) return;
+    if (!quote || pending) return;
     setPending(true);
     setTimeout(() => {
       if (card !== "Visa") {
@@ -760,12 +772,12 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
                     {s === "standard" ? "Standard" : "Express"}
                     <em>
                       {s === "standard"
-                        ? quote.standardTransitLabel
-                        : quote.expressTransitLabel}
+                        ? quote?.standardTransitLabel
+                        : quote?.expressTransitLabel}
                     </em>
                   </span>
                   <b>
-                    {valid
+                    {quote
                       ? price(
                           s === "standard"
                             ? quote.shippingStandardMinor
@@ -880,7 +892,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
               onClick={() => toggle(!expanded)}
             >
               Order summary ({count}) {expanded ? "−" : "+"}{" "}
-              <strong>{valid ? total : "—"}</strong>
+              <strong>{total}</strong>
             </button>
             <div className={expanded ? "" : "collapsible"}>
               <div className="heading">
@@ -893,22 +905,11 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
                   change={change}
                   compact
                   linePrice={
-                    quote.productSubtotalMinor === local.productSubtotalMinor
+                    quote
                       ? (p) =>
                           price(
-                            calculateMarketQuote({
-                              countryCode: market.code,
-                              postalCode: zip,
-                              speed,
-                              items: [
-                                {
-                                  weightKg: p.weightKg,
-                                  quantity: cart[p.skuCode],
-                                  baseProductPriceUsdCents:
-                                    p.exFactoryUsd * 100,
-                                },
-                              ],
-                            }).productSubtotalMinor,
+                            quote.specs.find((spec) => spec.sku === p.skuCode)!
+                              .unitPrice * cart[p.skuCode],
                           )
                       : undefined
                   }
@@ -916,26 +917,26 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
               </fieldset>
               <div className="row">
                 Subtotal · {count} {count === 1 ? "pack" : "packs"}{" "}
-                <span>{price(quote.productSubtotalMinor)}</span>
+                <span>{quote ? price(quote.productSubtotalMinor) : "—"}</span>
               </div>
               <div className="row">
                 Shipping{" "}
-                <span>{valid ? price(quote.selectedShippingMinor) : "—"}</span>
+                <span>{quote ? price(quote.selectedShippingMinor) : "—"}</span>
               </div>
-              {quote.remoteSurchargeMinor > 0 && (
+              {quote && quote.remoteSurchargeMinor > 0 && (
                 <p>
                   Includes {price(quote.remoteSurchargeMinor)} remote delivery
                   fee
                 </p>
               )}
               <div className="row">
-                {quote.pricesIncludeTax ? "VAT included" : "Estimated tax"}{" "}
-                <span>{valid ? price(quote.taxAmountMinor) : "—"}</span>
+                {market.pricesIncludeTax ? "VAT included" : "Estimated tax"}{" "}
+                <span>{quote ? price(quote.taxAmountMinor) : "—"}</span>
               </div>
               <div className="row grand">
                 Total{" "}
                 <strong>
-                  <em>{quote.currency}</em> {valid ? total : "—"}
+                  <em>{market.currency}</em> {total}
                 </strong>
               </div>
               {ready && !result.quote && (
@@ -1143,9 +1144,8 @@ function App() {
           />
         )}
         <footer>
-          <a href="/test">Test checkout</a> ·{" "}
-          Realism Thrift · Retail &nbsp; / &nbsp;{" "}
-          <a href="/bulk">Bulk orders</a> ·{" "}
+          <a href="/test">Test checkout</a> · Realism Thrift · Retail &nbsp; /
+          &nbsp; <a href="/bulk">Bulk orders</a> ·{" "}
           <a href="https://realismthrift.com/">Our wholesale site ↗</a>
         </footer>
       </main>

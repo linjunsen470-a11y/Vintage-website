@@ -409,3 +409,31 @@ test("refuses production startup when required secrets are missing or placeholde
     })
   );
 });
+
+test("staging accepts unique sample SKUs and rejects invalid or ambiguous bags", async () => {
+  const { parseBag } = await import("../dist/preview-market.js");
+  const item = { sku: "RTG-HD-18A", quantity: 1 };
+  const us = (items) => parseBag(items, "US", "90210", "standard");
+  assert.deepEqual(us([]).items, []);
+  assert.throws(() => us([item, item]));
+  assert.throws(() => us([{ ...item, sku: "OTHER" }]));
+  for (const quantity of [-1, 0, 0.5, "1", 100])
+    assert.throws(() => us([{ ...item, quantity }]));
+  assert.throws(() => parseBag([item], "GB", "90210", "standard"));
+  assert.throws(() => parseBag([item], "US", "90210", "overnight"));
+  assert.throws(() => parseBag([item], "ZZ", "90210", "standard"));
+});
+
+test("staging quote uses live channel prices and rounds VAT per Vendure line", async () => {
+  const { parseBag, marketQuote } = await import("../dist/preview-market.js");
+  const items = [{ sku: "RTG-HD-18A", quantity: 2 }, { sku: "RTG-HD-25Z", quantity: 1 }];
+  const quote = marketQuote(parseBag(items, "DE", "10115", "standard"), [
+    { quantity: 2, weightKg: 18, unitPrice: 25600 },
+    { quantity: 1, weightKg: 25, unitPrice: 38000 },
+  ]);
+  assert.equal(quote.currency, "EUR");
+  assert.equal(quote.productSubtotalMinor, 89200);
+  assert.equal(quote.selectedShippingMinor, 24700);
+  assert.equal(quote.taxAmountMinor, 18186);
+  assert.equal(quote.grandTotalMinor, 113900);
+});
