@@ -32,7 +32,7 @@ export default {
           for (const value of url.searchParams.getAll(name))
             q.append(name, value);
         const r = await fetch(env.QUOTE_ORIGIN + "/quote?" + q, {
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(6000),
         });
         if (r.ok)
