@@ -51,14 +51,30 @@ No external cloud credentials are required to run locally or build the Worker bu
    - `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` (protect `/admin` and `/api/admin/*` in Cloudflare Zero Trust)
    - `PAYMENT_PROVIDER=oceanpayment`, `OCEANPAYMENT_ENV=sandbox|production`, `OCEANPAYMENT_ACCOUNT`, `OCEANPAYMENT_TERMINAL`, `OCEANPAYMENT_SECURE_CODE`, `OCEANPAYMENT_METHODS` (leave `OCEANPAYMENT_API_URL` unset to auto-select the matching sandbox/production endpoint)
 
+### Railway Commerce Core (Scheme B — `commerce/`)
+- **Vendure 3.9 + PostgreSQL (`commerce/`)**: Self-hosted headless commerce core prepared for Railway deployment (`commerce/Dockerfile`, `commerce/railway.toml`, `docs/railway-vendure-deployment.md`) using `DefaultJobQueuePlugin` (PostgreSQL SQL job queue, no Redis required initially). All customizations live strictly inside `commerce/src/plugins/` to respect Vendure's GPLv3 plugin exception:
+  - `zip-freight-tax`: 29 markets (US, UK, 27 EU states), editable forwarder per-bale weight-band rates, ZIP/postcode normalization (leading-zero US ZIPs, ZIP+4, AK/HI/PR, UK Highlands/Islands/NI, EU island surcharges), **UK/EU VAT-inclusive pricing (`GBP`/`EUR`)**, and **US pre-tax pricing (`USD`)** with ZIP-based state sales tax estimates.
+  - `bale-inspection`: Per-order-line R2 presigned video uploads, SHA-256 hashed approval tokens, version invalidation on video replacement, statutory-rights-preserving consent text, and a custom `OrderProcess` blocking shipment until all bale lines are approved.
+  - `oceanpayment`: Multi-currency terminal resolution (`USD`/`GBP`/`EUR`), sandbox/production URL consistency guard, token-free `backUrl`, and signed `POST /webhooks/oceanpayment` handler.
+  - `resend-email`: Event-driven order confirmation, warehouse filming cue, and dispatch notifications.
+- **Storefront Bridge (`src/lib/market-pricing.ts`, `src/lib/vendure/client.ts`, `POST /api/quote`)**: Instant buyer-facing ZIP auto-quote (`Standard Delivery` / `Express Delivery`, zero trade jargon) with optional `COMMERCE_BACKEND=vendure` + `VENDURE_SHOP_API_URL` cutover once the Railway service is provisioned.
+
 ## Verification
 
+Storefront (Cloudflare Workers + D1):
 ```sh
 pnpm lint
 pnpm typecheck
 pnpm build:worker
 pnpm exec wrangler deploy --dry-run --outdir .wrangler/check
 node tests/order-flow.mjs .wrangler/check/worker.js
+```
+
+Commerce core (Railway Vendure + PostgreSQL):
+```sh
+pnpm --dir commerce run typecheck
+pnpm --dir commerce run build
+pnpm --dir commerce test
 ```
 
 Use `pnpm preview` to rebuild and test locally under `workerd`.

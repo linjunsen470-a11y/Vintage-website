@@ -1,0 +1,202 @@
+import { AdminUiPlugin } from "@vendure/admin-ui-plugin";
+import { AssetServerPlugin } from "@vendure/asset-server-plugin";
+import {
+  DefaultJobQueuePlugin,
+  DefaultSearchPlugin,
+  LanguageCode,
+  VendureConfig,
+  defaultShippingCalculator,
+  defaultShippingEligibilityChecker,
+  dummyPaymentHandler,
+} from "@vendure/core";
+import path from "node:path";
+import { baleInspectionOrderProcess } from "./plugins/bale-inspection/bale-inspection.process";
+import { BaleInspectionPlugin } from "./plugins/bale-inspection/bale-inspection.plugin";
+import { oceanpaymentHandler } from "./plugins/oceanpayment/oceanpayment.handler";
+import { OceanpaymentPlugin } from "./plugins/oceanpayment/oceanpayment.plugin";
+import { ResendEmailPlugin } from "./plugins/resend-email/resend-email.plugin";
+import { MarketAwareTaxLineCalculationStrategy } from "./plugins/zip-freight-tax/market-tax.strategy";
+import { ZipFreightTaxPlugin } from "./plugins/zip-freight-tax/zip-freight-tax.plugin";
+import {
+  zipDestinationEligibilityChecker,
+  zipForwarderShippingCalculator,
+} from "./plugins/zip-freight-tax/zip-shipping.calculator";
+
+const IS_PROD =
+  process.env.APP_ENV === "prod" || process.env.NODE_ENV === "production";
+const PORT = Number.parseInt(process.env.PORT || "3000", 10);
+
+const corsOrigins = (
+  process.env.CORS_ORIGINS ||
+  "http://localhost:3000,https://realismthriftglobal.com,https://preview.realismthriftglobal.com"
+)
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const paymentHandlers = IS_PROD
+  ? [oceanpaymentHandler]
+  : [dummyPaymentHandler, oceanpaymentHandler];
+
+export const config: VendureConfig = {
+  apiOptions: {
+    port: PORT,
+    adminApiPath: "admin-api",
+    shopApiPath: "shop-api",
+    cors: {
+      origin: corsOrigins,
+      credentials: true,
+    },
+    ...(IS_PROD
+      ? {
+          adminApiPlayground: false,
+          shopApiPlayground: false,
+          adminApiDebug: false,
+          shopApiDebug: false,
+        }
+      : {
+          adminApiPlayground: true,
+          shopApiPlayground: true,
+          adminApiDebug: true,
+          shopApiDebug: true,
+        }),
+  },
+  authOptions: {
+    tokenMethod: ["bearer", "cookie"],
+    superadminCredentials: {
+      identifier: process.env.SUPERADMIN_USERNAME || "superadmin",
+      password: process.env.SUPERADMIN_PASSWORD || "superadmin",
+    },
+    cookieOptions: {
+      secret: process.env.COOKIE_SECRET || "dev-only-change-in-railway",
+      httpOnly: true,
+      sameSite: "lax",
+      secure: IS_PROD,
+    },
+  },
+  dbConnectionOptions: {
+    type: "postgres",
+    url:
+      process.env.DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/realismthrift",
+    synchronize: process.env.DB_SYNCHRONIZE === "true",
+    migrations: [path.join(__dirname, "./migrations/*.+(js|ts)")],
+    logging: false,
+    ...(process.env.DATABASE_SSL === "true"
+      ? { ssl: { rejectUnauthorized: false } }
+      : {}),
+  },
+  paymentOptions: {
+    paymentMethodHandlers: paymentHandlers,
+  },
+  shippingOptions: {
+    shippingEligibilityCheckers: [
+      defaultShippingEligibilityChecker,
+      zipDestinationEligibilityChecker,
+    ],
+    shippingCalculators: [
+      defaultShippingCalculator,
+      zipForwarderShippingCalculator,
+    ],
+  },
+  taxOptions: {
+    taxLineCalculationStrategy: new MarketAwareTaxLineCalculationStrategy(),
+  },
+  orderOptions: {
+    process: [baleInspectionOrderProcess],
+  },
+  customFields: {
+    ProductVariant: [
+      {
+        name: "weightKg",
+        type: "float",
+        defaultValue: 18,
+        label: [{ languageCode: LanguageCode.en, value: "Bale weight (kg)" }],
+      },
+      {
+        name: "pieceCountMin",
+        type: "int",
+        defaultValue: 24,
+        label: [{ languageCode: LanguageCode.en, value: "Min estimated pieces" }],
+      },
+      {
+        name: "pieceCountMax",
+        type: "int",
+        defaultValue: 30,
+        label: [{ languageCode: LanguageCode.en, value: "Max estimated pieces" }],
+      },
+      {
+        name: "grade",
+        type: "string",
+        defaultValue: "Grade A",
+        label: [{ languageCode: LanguageCode.en, value: "Grading tier" }],
+      },
+      {
+        name: "hsCode",
+        type: "string",
+        defaultValue: "6309.00",
+        label: [{ languageCode: LanguageCode.en, value: "Customs HS Code" }],
+      },
+      {
+        name: "countryOfOrigin",
+        type: "string",
+        defaultValue: "Mixed / Verify per lot",
+        label: [{ languageCode: LanguageCode.en, value: "Origin declaration" }],
+      },
+      {
+        name: "customsDescription",
+        type: "string",
+        defaultValue: "Sorted secondhand vintage garments",
+        label: [{ languageCode: LanguageCode.en, value: "Customs description" }],
+      },
+    ],
+    Order: [
+      {
+        name: "buyerWhatsapp",
+        type: "string",
+        nullable: true,
+        public: true,
+        label: [{ languageCode: LanguageCode.en, value: "Buyer WhatsApp" }],
+      },
+      {
+        name: "packingNotes",
+        type: "text",
+        nullable: true,
+        public: true,
+        label: [{ languageCode: LanguageCode.en, value: "Sorting & ratio notes" }],
+      },
+      {
+        name: "vatEoriNumber",
+        type: "string",
+        nullable: true,
+        public: true,
+        label: [{ languageCode: LanguageCode.en, value: "Business VAT / EORI (optional)" }],
+      },
+    ],
+  },
+  plugins: [
+    AssetServerPlugin.init({
+      route: "assets",
+      assetUploadDir: path.join(__dirname, "../static/assets"),
+      assetUrlPrefix: process.env.R2_PUBLIC_ASSETS_CDN_URL
+        ? `${process.env.R2_PUBLIC_ASSETS_CDN_URL.replace(/\/+$/, "")}/`
+        : undefined,
+    }),
+    // PostgreSQL-backed job queue: zero Redis required for initial Railway deployment
+    DefaultJobQueuePlugin.init({ useDatabaseForBuffer: true }),
+    DefaultSearchPlugin.init({ bufferUpdates: false, indexStockStatus: true }),
+    AdminUiPlugin.init({
+      route: "admin",
+      port: PORT + 2,
+      adminUiConfig: {
+        brand: "RealismThrift Global",
+        hideVendureBranding: true,
+        hideVersion: true,
+      },
+    }),
+    ZipFreightTaxPlugin,
+    BaleInspectionPlugin,
+    OceanpaymentPlugin,
+    ResendEmailPlugin,
+  ],
+};

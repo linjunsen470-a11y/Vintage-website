@@ -35,7 +35,7 @@ export function SiteHeader() {
         <span>
           {preview
             ? "Preview only · Orders and inquiries are off"
-            : "Delivery & duties included · US, UK and EU"}
+            : "See your actual bale on video before dispatch · US, UK & EU delivery"}
         </span>
         <a href="https://realismthrift.com/">
           RealismThrift Wholesale <ArrowUpRight size={14} />

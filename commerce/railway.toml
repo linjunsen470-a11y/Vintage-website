@@ -1,0 +1,16 @@
+# Railway configuration for RealismThrift Global Vendure Commerce Core
+# Deploy two services in one Railway project pointing to Root Directory = `commerce`:
+#   1. commerce-api    (uses startCommand below, exposes HTTPS public domain)
+#   2. commerce-worker (override Start Command in Railway dashboard to `node dist/index-worker.js`, private only)
+# Plus 1 Railway PostgreSQL plugin (provides DATABASE_URL; no Redis needed initially).
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "node dist/index.js"
+healthcheckPath = "/health"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

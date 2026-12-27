@@ -72,7 +72,19 @@ try {
   const inquiry = await request('bulk-inquiries',201,{contactName:'Test Buyer', email:buyer.buyerEmail,
     whatsapp:buyer.buyerWhatsapp, businessName:'Fixture',destinationCountry:'US',targetWeightKg:550,priorTrialOrderNumber:'unverified'});
   assert.equal(inquiry.estimatedCreditUsd,0);
-  console.log('PASS inventory, stale edits, evidence revisions, sign-off, expiry, credit');
+  const usQuote = await request('quote', 200, { countryCode: 'US', postalCode: '02108', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(usQuote.quote.currency, 'USD');
+  assert.equal(usQuote.quote.pricesIncludeTax, false);
+  assert.equal(usQuote.quote.postal.normalizedPostalCode, '02108');
+  assert.equal(usQuote.quote.postal.stateCode, 'MA');
+  const ukQuote = await request('quote', 200, { countryCode: 'GB', postalCode: 'e16ru', speed: 'standard', items: [{ slug, quantity: 1 }] });
+  assert.equal(ukQuote.quote.currency, 'GBP');
+  assert.equal(ukQuote.quote.pricesIncludeTax, true);
+  assert.equal(ukQuote.quote.postal.normalizedPostalCode, 'E1 6RU');
+  const euQuote = await request('quote', 200, { countryCode: 'FR', postalCode: '75003', speed: 'express', items: [{ slug, quantity: 1 }] });
+  assert.equal(euQuote.quote.currency, 'EUR');
+  assert.equal(euQuote.quote.pricesIncludeTax, true);
+  console.log('PASS inventory, stale edits, evidence revisions, sign-off, expiry, credit, zip-quote');
 } finally {
   await worker.dispose();
 }

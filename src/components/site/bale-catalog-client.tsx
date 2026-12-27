@@ -85,7 +85,8 @@ export function BaleCatalogClient({
         <Link href="/guide">Size &amp; grade guide</Link>
       </div>
       <p>
-        One price per bale, including delivery and duties. Piece counts are
+        Transparent pricing per bale — UK &amp; EU prices include VAT, US prices
+        are pre-tax with sales tax calculated by ZIP. Piece counts are
         estimates.
       </p>
       <div className="filter-bar">
@@ -116,19 +117,17 @@ export function BaleCatalogClient({
             value={region}
             onChange={(e) => setRegion(e.target.value as DestinationRegion)}
           >
-            {["US", "UK", "EU"].map((r) => (
-              <option value={r} key={r}>
-                Ship to {r}
-              </option>
-            ))}
+            <option value="US">United States (USD · Pre-tax)</option>
+            <option value="UK">United Kingdom (GBP · VAT incl.)</option>
+            <option value="EU">European Union (EUR · VAT incl.)</option>
           </select>
           <select
             aria-label="Delivery"
             value={shipping}
             onChange={(e) => setShipping(e.target.value as ShippingMethod)}
           >
-            <option value="sea_truck_ddp">Sea-Truck</option>
-            <option value="air_ddp">Air</option>
+            <option value="sea_truck_ddp">Standard Delivery</option>
+            <option value="air_ddp">Express Delivery</option>
           </select>
           <select
             aria-label="Sort by"
@@ -142,7 +141,12 @@ export function BaleCatalogClient({
         </div>
       </div>
       <div className="results" aria-live="polite">
-        {matches.length} {matches.length === 1 ? "result" : "results"} · USD
+        {matches.length} {matches.length === 1 ? "result" : "results"} ·{" "}
+        {region === "UK"
+          ? "GBP (UK VAT incl.)"
+          : region === "EU"
+            ? "EUR (EU VAT incl.)"
+            : "USD (pre-tax)"}
         {(category !== "all" || tier !== "all" || query || savedOnly) && (
           <Link
             href="/bales"

@@ -3,12 +3,16 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { Save } from "./saved";
 import {
-  calculateDdpPricing,
-  formatUsd,
   type BaleProduct,
   type DestinationRegion,
   type ShippingMethod,
 } from "@/lib/catalog";
+import {
+  calculateMarketQuote,
+  formatCurrencyMinor,
+  getDefaultCountryForRegion,
+  shippingMethodToSpeed,
+} from "@/lib/market-pricing";
 
 export interface BaleCardProps {
   bale: BaleProduct;
@@ -23,7 +27,19 @@ export function BaleCard({
   region = "US",
   priorityImage = false,
 }: BaleCardProps) {
-  const quote = calculateDdpPricing(bale, shippingMethod, region);
+  const quote = calculateMarketQuote({
+    countryCode: getDefaultCountryForRegion(region),
+    speed: shippingMethodToSpeed(shippingMethod),
+    items: [
+      {
+        weightKg: bale.weightKg,
+        baseProductPriceUsdCents: Math.round(bale.exFactoryUsd * 100),
+        quantity: 1,
+        pieceCountMin: bale.pieceCountMin,
+        pieceCountMax: bale.pieceCountMax,
+      },
+    ],
+  });
   return (
     <article className="product">
       <Link
@@ -49,8 +65,12 @@ export function BaleCard({
         </div>
         <h3>{bale.title}</h3>
         <div className="price">
-          {formatUsd(quote.subtotalUsd)}{" "}
-          <small>≈ {formatUsd(quote.landedPerPieceAvgUsd, 2)}/pc</small>
+          {formatCurrencyMinor(quote.productSubtotalMinor, quote.currency)}{" "}
+          <small>
+            {quote.pricesIncludeTax ? "VAT incl." : "pre-tax"} · ≈{" "}
+            {formatCurrencyMinor(quote.perPieceAvgMinor, quote.currency, 2)}/pc
+            est.
+          </small>
         </div>
       </Link>
       <Save slug={bale.slug} title={bale.title} />
