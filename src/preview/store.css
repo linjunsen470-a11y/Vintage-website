@@ -671,3 +671,61 @@ input[type="checkbox"] {
     padding: 12px;
   }
 }
+.filters,
+.examples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 14px;
+  padding: 18px 0;
+  border-bottom: 1px solid #aca99f;
+}
+.filters select {
+  min-height: 46px;
+  width: 100%;
+  font-size: 16px;
+}
+.filters a {
+  padding: 11px;
+}
+.examples {
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+  align-items: start;
+}
+.examples article,
+.yield {
+  border-top: 1px solid #1f3b2e;
+}
+.yield {
+  padding: 14px 0;
+  border-bottom: 1px solid #aca99f;
+  font: bold 20px Georgia;
+  color: #1f3b2e;
+}
+.yield span,
+.unit {
+  font:
+    15px/1.5 Arial,
+    sans-serif;
+}
+.grid h3 {
+  margin-bottom: 6px;
+}
+.unit {
+  margin: 0 0 18px;
+  color: #1f3b2e;
+}
+.grid article,
+.split article,
+nav a {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 740px) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .filters select {
+    padding: 6px;
+  }
+}

@@ -61,6 +61,44 @@ async function start() {
         .map((r) => [r.variant.sku, r]),
     );
   }
+  // Publish only the sample SKU allowlist and buyer-facing fields.
+  async function catalog() {
+    const live = await prices();
+    return bales.flatMap(({ sku }) => {
+      const row = live.get(sku);
+      if (!row) return [];
+      const fields = row.variant.customFields as {
+        weightKg: number;
+        pieceCountMin: number;
+        pieceCountMax: number;
+        grade: string;
+        baleCategory?: string;
+        defectNotes?: string;
+      };
+      const { weightKg, pieceCountMin, pieceCountMax, grade } = fields;
+      if (!(
+        weightKg >= 15 &&
+        weightKg <= 45 &&
+        Number(weightKg.toFixed(2)) === weightKg &&
+        pieceCountMin > 0 &&
+        pieceCountMax >= pieceCountMin &&
+        grade?.trim()
+      ))
+        return [];
+      return [
+        {
+          sku,
+          price: row.price,
+          weightKg,
+          pieceCountMin,
+          pieceCountMax,
+          grade,
+          category: fields.baleCategory?.trim().toLowerCase(),
+          defects: fields.defectNotes?.trim(),
+        },
+      ];
+    });
+  }
   const initial = await prices();
   if (!bales.every((b) => initial.has(b.sku)))
     throw Error("Check preview seed");
@@ -81,6 +119,8 @@ async function start() {
         return await admin(req, res, pathname);
       if (req.method !== "GET") return fail(405);
       if (pathname === "/health") return res.end('{"ready":true}');
+      if (pathname === "/catalog")
+        return res.end(JSON.stringify(await catalog()));
       if (pathname !== "/quote") return fail(404);
       const countryCode = q.get("country") || "",
         postalCode = q.get("zip") || "",
@@ -107,18 +147,16 @@ async function start() {
           return fail(400);
         seen.add(sku);
       }
-      const live = await prices();
-      const items = lines.map((line) => {
-        const [sku, n] = line.split(":");
-        const row = live.get(sku)!;
-        return {
-          quantity: Number(n),
-          baseProductPriceUsdCents: row.price,
-          weightKg: Number(
-            (row.variant.customFields as { weightKg: number }).weightKg,
-          ),
-        };
-      });
+      const live = await catalog();
+      const specs = lines.map((line) =>
+        live.find((p) => p.sku === line.split(":")[0]),
+      );
+      if (specs.some((p) => !p)) return fail(409);
+      const items = specs.map((spec, i) => ({
+        quantity: Number(lines[i].split(":")[1]),
+        baseProductPriceUsdCents: spec!.price,
+        weightKg: spec!.weightKg,
+      }));
       const quote = calculateBaleDeliveryQuote({
         items,
         countryCode,
@@ -126,7 +164,7 @@ async function start() {
         speed,
       });
       if (!quote.postal.valid || !(quote.grandTotalMinor > 0)) return fail(400);
-      res.end(JSON.stringify(quote));
+      res.end(JSON.stringify({ ...quote, specs }));
     } catch {
       fail(503);
     }

@@ -1,10 +1,10 @@
 /* eslint-disable @next/next/no-img-element, @next/next/no-html-link-for-pages */
 import { ShoppingBag, UserRound, LockKeyhole, Video } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  INITIAL_BALE_CATALOG as products,
-  type BaleProduct,
+  INITIAL_BALE_CATALOG as seed,
+  type BaleProduct as SeedProduct,
 } from "../lib/catalog";
 import {
   SUPPORTED_MARKETS,
@@ -13,6 +13,40 @@ import {
   type DeliverySpeed,
 } from "../lib/market-pricing";
 import "./store.css";
+import { Examples } from "./examples";
+
+type Spec = Pick<
+  SeedProduct,
+  "weightKg" | "pieceCountMin" | "pieceCountMax"
+> & {
+  sku: string;
+  price: number;
+  category?: string;
+  grade: string;
+  defects?: string;
+};
+type BaleProduct = Omit<SeedProduct, "category" | "grade"> & {
+  category: string;
+  grade: string;
+  defects?: string;
+};
+let products: BaleProduct[] = [];
+const average = (p: BaleProduct) =>
+  money((200 * p.exFactoryUsd) / (p.pieceCountMin + p.pieceCountMax));
+function matches(p: BaleProduct, s?: Spec) {
+  return (
+    s &&
+    s.sku === p.skuCode &&
+    s.price === Math.round(p.exFactoryUsd * 100) &&
+    s.weightKg === p.weightKg &&
+    s.grade === p.grade &&
+    s.pieceCountMin === p.pieceCountMin &&
+    s.pieceCountMax === p.pieceCountMax &&
+    (s.category || seed.find((item) => item.skuCode === s.sku)?.category) ===
+      p.category &&
+    s.defects === p.defects
+  );
+}
 
 const path = location.pathname.replace(/\/$/, "") || "/";
 const params = new URLSearchParams(location.search);
@@ -56,19 +90,60 @@ const label = (p: BaleProduct) => (
 );
 function Shop({ add }: { add: (p: BaleProduct) => void }) {
   const active = products.find((p) => path === "/bales/" + p.slug);
-  const filter = params.get("category") || "all";
+  const [filters, setFilters] = useState(() => {
+    const selected = new URLSearchParams();
+    for (const name of ["category", "weight", "grade", "sort"]) {
+      const value = params.get(name);
+      if (value) selected.set(name, value);
+    }
+    return selected;
+  });
+  function change(name: string, value: string) {
+    const next = new URLSearchParams(filters);
+    if (value) next.set(name, value);
+    else next.delete(name);
+    setFilters(next);
+    history.replaceState(null, "", "/bales?" + next);
+  }
+  const filter = filters.get("category") || "all";
   const shown = products.filter(
-    (p) => filter === "all" || filter === p.category || filter === p.tier,
+    (p) =>
+      (filter === "all" ||
+        filter === p.category ||
+        (filter === "trial" && p.weightKg <= 20)) &&
+      (!filters.get("weight") ||
+        p.weightKg === Number(filters.get("weight"))) &&
+      (!filters.get("grade") || p.grade === filters.get("grade")),
   );
+  if (filters.get("sort") === "price")
+    shown.sort((a, b) => a.exFactoryUsd - b.exFactoryUsd);
+  if (filters.get("sort") === "yield")
+    shown.sort((a, b) => b.pieceCountMin - a.pieceCountMin);
+  if (path === "/bales/examples") return <Examples />;
+  if (path.startsWith("/bales/") && !active)
+    return (
+      <section>
+        <h2>Pack unavailable</h2>
+        <a href="/bales">Browse all packs</a>
+      </section>
+    );
   if (active)
     return (
       <section className="split">
         <img src={active.heroImage} alt={active.title} />
         <article>
-          <a href="/bales">← Collection</a>
+          <a href={"/bales?" + filters}>← Collection</a>
           <h1>{active.title}</h1>
           {label(active)}
-          <h2>US {money(active.exFactoryUsd * 100)}</h2>
+          <h2>US {money(active.exFactoryUsd * 100)} / pack</h2>
+          <p className="yield">
+            About {average(active)} per piece
+            <br />
+            <span>
+              Based on the midpoint of the estimated count, before delivery and
+              tax.
+            </span>
+          </p>
           <p>{active.subtitle}</p>
           <button onClick={() => add(active)}>Add to bag →</button>
           <p>
@@ -77,7 +152,14 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
           </p>
           <details open>
             <summary>Condition & fit</summary>
+            <p>
+              <b>Wear & defects</b> ·{" "}
+              {active.defects ||
+                "No lot-specific notes yet. Wear may vary from piece to piece."}
+            </p>
+            <p>{active.fabricSpec}</p>
             <p>{active.inspectionNotes}</p>
+            <small>Sample size mix · {active.skuCode}</small>
             {active.sizeDistribution.map((s) => (
               <div key={s.size}>
                 {s.size} · {s.percent}% — {s.flatSpec}
@@ -114,25 +196,76 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
       )}
       <section id="shop">
         <h2>Shop by the pack</h2>
-        <nav>
-          {["all", "hoodies", "trousers", "mixed", "trial"].map((f) => (
-            <a
-              key={f}
-              aria-current={f === filter}
-              href={"/bales?category=" + f}
-            >
-              {f}
-            </a>
-          ))}
+        <nav aria-label="Collections">
+          {Array.from(
+            new Set(["all", ...products.map((p) => p.category), "trial"]),
+          ).map((f) => {
+            const next = new URLSearchParams(filters);
+            next.set("category", f);
+            return (
+              <a key={f} aria-current={f === filter} href={"/bales?" + next}>
+                {f}
+              </a>
+            );
+          })}
         </nav>
-        <p>USD per pack · Shipping and tax estimated at checkout</p>
+        <div className="filters">
+          <label>
+            Weight
+            <select
+              value={filters.get("weight") || ""}
+              onChange={(e) => change("weight", e.target.value)}
+            >
+              <option value="">All weights</option>
+              {Array.from(new Set(products.map((p) => p.weightKg)))
+                .sort((a, b) => a - b)
+                .map((w) => (
+                  <option key={w} value={w}>
+                    {w} kg
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Condition
+            <select
+              value={filters.get("grade") || ""}
+              onChange={(e) => change("grade", e.target.value)}
+            >
+              <option value="">All grades</option>
+              {Array.from(new Set(products.map((p) => p.grade))).map((g) => (
+                <option key={g}>{g}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Sort by
+            <select
+              value={filters.get("sort") || ""}
+              onChange={(e) => change("sort", e.target.value)}
+            >
+              <option value="">Featured</option>
+              <option value="price">Lowest price</option>
+              <option value="yield">Most pieces (min.)</option>
+            </select>
+          </label>
+          <a href="/bales">Clear filters</a>
+        </div>
+        <p role="status">
+          {shown.length
+            ? shown.length +
+              (shown.length === 1 ? " pack" : " packs") +
+              " · USD per pack · Shipping and tax estimated at checkout"
+            : "No matching packs. Clear filters to see all sizes."}
+        </p>
         <div className="grid">
           {shown.map((p) => (
             <article key={p.slug}>
-              <a href={"/bales/" + p.slug}>
+              <a href={"/bales/" + p.slug + "?" + filters}>
                 <img src={p.heroImage} alt={p.title} />
                 {label(p)}
                 <h3>{p.title}</h3>
+                <p className="unit">Est. {average(p)} / piece</p>
               </a>
               <button onClick={() => add(p)}>
                 Add to bag · {money(p.exFactoryUsd * 100)}
@@ -140,6 +273,11 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
             </article>
           ))}
         </div>
+        <p>
+          <a href="/bales/examples">
+            Compare pack sizes across 7 sample collections →
+          </a>
+        </p>
       </section>
     </>
   );
@@ -417,7 +555,10 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
 
   const [declined, setDeclined] = useState(false);
   const [result, setResult] = useState<{ key: string; quote?: Quote }>();
-  const lines = products.filter((p) => cart[p.skuCode] > 0);
+  const lines = useMemo(
+    () => products.filter((p) => cart[p.skuCode] > 0),
+    [cart],
+  );
   const local = calculateMarketQuote({
     countryCode: market.code,
     postalCode: zip,
@@ -446,7 +587,12 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
         });
         if (!r.ok) throw Error();
         const quote = await r.json();
-        if (!(quote.grandTotalMinor > 0)) throw Error();
+        if (
+          !(quote.grandTotalMinor > 0) ||
+          quote.specs?.length !== lines.length ||
+          !lines.every((p, i) => matches(p, quote.specs[i]))
+        )
+          throw Error();
         if (!controller.signal.aborted) setResult({ key, quote });
       } catch {
         if (!controller.signal.aborted) setResult({ key });
@@ -456,7 +602,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [valid, key]);
+  }, [valid, key, lines]);
   const ready = valid && result?.key === key;
   const quote = (ready && result.quote) || local;
   const price = (n: number) => money(n, quote.currency);
@@ -473,7 +619,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   const count = lines.reduce((n, p) => n + cart[p.skuCode], 0);
   function pay(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!ready || pending) return;
+    if (!ready || !result.quote || pending) return;
     setPending(true);
     setTimeout(() => {
       if (card !== "Visa") {
@@ -705,14 +851,19 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
                 Your card was declined. Choose another card and try again.
               </p>
             )}
-            <button className="payNow" disabled={!ready || pending}>
+            <button
+              className="payNow"
+              disabled={!ready || !result.quote || pending}
+            >
               {pending
                 ? "Processing…"
                 : !valid
                   ? "Check your postal code"
                   : !ready
                     ? "Updating total…"
-                    : "Pay now · " + total}
+                    : !result.quote
+                      ? "Quote unavailable"
+                      : "Pay now · " + total}
             </button>
             <p className="muted">
               <Video size={17} /> Your pack stays at the warehouse until you
@@ -788,7 +939,8 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
               </div>
               {ready && !result.quote && (
                 <p className="muted">
-                  Live quote unavailable. Using an estimated total.
+                  Live quote unavailable or pack details changed.{" "}
+                  <a href="/cart">Refresh bag</a>
                 </p>
               )}
             </div>
@@ -914,10 +1066,7 @@ function App() {
     return <Checkout cart={cart} change={set} />;
   return (
     <>
-      <header>
-        From Guangzhou to the US, UK &amp; EU &nbsp; · &nbsp; Video review
-        before dispatch
-      </header>
+      <header>Preview · Sample packs and prices · No real payments</header>
       <main>
         <nav className="top">
           <a className="brand" href="/">
@@ -1004,4 +1153,38 @@ function App() {
 addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+async function openShop() {
+  if (path !== "/bales/examples") {
+    root.render(<main role="status">Loading packs…</main>);
+    const response = await fetch("/api/preview-catalog");
+    if (!response.ok) throw Error();
+    const specs: Spec[] = await response.json();
+    products = seed.flatMap((p) => {
+      const spec = specs.find((s) => s.sku === p.skuCode);
+      if (!spec) return [];
+      return [
+        {
+          ...p,
+          ...spec,
+          category: spec.category || p.category,
+          exFactoryUsd: spec.price / 100,
+        },
+      ];
+    });
+    const bag = read<Cart>("bag", {});
+    for (const sku of Object.keys(bag))
+      if (!products.some((p) => p.skuCode === sku)) delete bag[sku];
+    sessionStorage.setItem("vintage:bag", JSON.stringify(bag));
+  }
+  root.render(<App />);
+}
+openShop().catch(() =>
+  root.render(
+    <main>
+      <p role="alert">
+        Pack details unavailable. <a href="">Try again</a>
+      </p>
+    </main>,
+  ),
+);

@@ -168,19 +168,35 @@ export const config: VendureConfig = {
   customFields: {
     ProductVariant: [
       {
+        name: "baleCategory",
+        type: "string",
+        nullable: true,
+        label: [{ languageCode: LanguageCode.en, value: "Pack collection" }],
+      },
+      {
+        name: "defectNotes",
+        type: "text",
+        nullable: true,
+        label: [{ languageCode: LanguageCode.en, value: "Public wear & defect notes" }],
+      },
+      {
         name: "weightKg",
+        min: 15,
+        max: 45,
         type: "float",
         defaultValue: 18,
         label: [{ languageCode: LanguageCode.en, value: "Bale weight (kg)" }],
       },
       {
         name: "pieceCountMin",
+        min: 1,
         type: "int",
         defaultValue: 24,
         label: [{ languageCode: LanguageCode.en, value: "Min estimated pieces" }],
       },
       {
         name: "pieceCountMax",
+        min: 1,
         type: "int",
         defaultValue: 30,
         label: [{ languageCode: LanguageCode.en, value: "Max estimated pieces" }],
