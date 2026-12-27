@@ -286,6 +286,7 @@ async function seed() {
           taxCategoryId: standardTaxCat.id,
           translations: [{ languageCode: LanguageCode.en, name: bale.title }],
           customFields: {
+            baleCategory: bale.sku.startsWith("RTG-HD-") ? "hoodies" : bale.sku.startsWith("RTG-TR-") ? "trousers" : "mixed",
             weightKg: bale.weightKg,
             pieceCountMin: bale.minPcs,
             pieceCountMax: bale.maxPcs,

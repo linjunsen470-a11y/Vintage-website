@@ -65,7 +65,7 @@ export default {
         },
       });
     }
-    if (p === "/api/preview-quote") {
+    if (p === "/api/preview-quote" || p === "/api/preview-catalog") {
       if (
         !/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/.test(env.QUOTE_ORIGIN) ||
         url.search.length > 640
@@ -76,10 +76,14 @@ export default {
         for (const name of ["country", "zip", "speed", "item"])
           for (const value of url.searchParams.getAll(name))
             q.append(name, value);
-        const r = await fetch(env.QUOTE_ORIGIN + "/quote?" + q, {
-          redirect: "manual",
-          signal: AbortSignal.timeout(6000),
-        });
+        const r = await fetch(
+          env.QUOTE_ORIGIN +
+            (p === "/api/preview-catalog" ? "/catalog" : "/quote?" + q),
+          {
+            redirect: "manual",
+            signal: AbortSignal.timeout(6000),
+          },
+        );
         if (r.ok)
           return reply(JSON.stringify(await r.json()), "application/json");
       } catch {}

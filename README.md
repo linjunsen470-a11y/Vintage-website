@@ -112,3 +112,9 @@ The retail storefront and [RealismThrift Wholesale](https://realismthrift.com/) 
 | denim.webp | [Garment stacks](https://realismthrift.com/images/clothes/assorted-jeans-sweatpants-lee-fila-stack.webp) | Trousers category, illustrative only |
 
 Photos are locally optimized WebP files. Product photography and SKU data come from the existing shop. External design references reviewed through Bright Data were [Rokit](https://www.rokit.co.uk/) for utility navigation, [Thrifted](https://www.thrifted.com/) for shopping-first calls to action, [Urban Industry](https://www.urbanindustry.co.uk/) for category navigation and [Beyond Retro](https://www.beyondretro.com/) for retail storytelling. No third-party photography, branding or copy was imported.
+
+### Preview pack management
+
+In staging Vendure, edit the USD variant price, Pack collection, Bale weight (15–45 kg, up to two decimals), Min/Max estimated pieces, Grading tier and Public wear & defect notes. The last field is buyer-visible. Keep internal costs and supplier notes out of it. Empty collection values fall back to the original category. The preview derives average piece price from USD pack price divided by the midpoint of the count range, before freight and tax. Refresh the listing after edits. Invalid ranges are omitted and a quote with changed specs cannot advance to simulated payment. Stock limits are still demo fixtures.
+
+Deploy commerce first with the existing preview.sh migration, then update only the preview Worker. Check /api/preview-catalog for the 12 RTG variants. The independent /bales/examples sizing guide contains illustrative ranges without prices, images, SKUs or cart actions. Run tests/preview-specs.cjs and tests/preview-flow.cjs with Node and Playwright against the preview only.
