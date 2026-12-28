@@ -2,6 +2,7 @@ import "reflect-metadata";
 import {
   inspections,
   previewOrders,
+  previewManual,
   previewFulfillment,
 } from "./preview-inspection";
 import { testShop } from "./test-shop";
@@ -37,6 +38,7 @@ async function start() {
     },
     shippingOptions: {
       ...config.shippingOptions,
+      fulfillmentHandlers: [previewManual],
       process: [...config.shippingOptions!.process!, previewFulfillment],
     },
     paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] },

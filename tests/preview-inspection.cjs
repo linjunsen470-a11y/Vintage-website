@@ -127,10 +127,9 @@ async function main() {
         line +
         '",quantity:1}],handler:{code:"manual-fulfillment",arguments:[]}}){__typename}}',
     );
-    assert(
-      direct.errors?.length ||
-        direct.data.addFulfillmentToOrder.__typename ===
-          "FulfillmentStateTransitionError",
+    assert.equal(
+      direct.data.addFulfillmentToOrder.__typename,
+      "CreateFulfillmentError",
     );
     assert.deepEqual(
       (await adminQuery(read)).data.orders.items[0].fulfillments,

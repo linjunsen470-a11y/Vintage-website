@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, createHash } from "node:crypto";
 import type { INestApplication } from "@nestjs/common";
 import {
+  FulfillmentHandler,
+  LanguageCode,
   Order,
   OrderService,
   RequestContextService,
@@ -19,6 +21,26 @@ import {
 // Only preview.ts registers these. Keep generic Admin API mutations from
 // creating stock sales (Pending) or advancing inspection outside this transaction.
 const lane = new AsyncLocalStorage<boolean>();
+// A transition veto alone leaves a Created fulfillment in Vendure.
+export const previewManual = new FulfillmentHandler({
+  code: "manual-fulfillment",
+  description: [
+    { languageCode: LanguageCode.en, value: "Staging inspection desk" },
+  ],
+  args: {},
+  createFulfillment(_ctx, orders) {
+    if (
+      !lane.getStore() ||
+      orders.length !== 1 ||
+      orders[0].state !== "InspectionApproved"
+    )
+      throw Error("Use the staging inspection desk.");
+    return {
+      method: "Simulated dispatch",
+      trackingCode: "TEST-" + orders[0].code,
+    };
+  },
+});
 export const previewFulfillment: FulfillmentProcess<string> = {
   onTransitionStart() {
     if (!lane.getStore()) throw Error("Use the staging inspection desk.");
@@ -245,10 +267,7 @@ export async function inspections(app: INestApplication) {
               })),
               handler: {
                 code: "manual-fulfillment",
-                arguments: [
-                  { name: "method", value: "Simulated dispatch" },
-                  { name: "trackingCode", value: "TEST-" + code },
-                ],
+                arguments: [],
               },
             }),
           );
