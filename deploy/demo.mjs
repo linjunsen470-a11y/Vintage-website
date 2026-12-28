@@ -142,7 +142,7 @@ export default {
     )
       return new Response(null, { status: 404 });
     return reply(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vintage packs · Realism Thrift</title><link rel="stylesheet" href="/shop.css"><script defer src="/shop.js"></script></head><body><div id="root"></div></body></html>`,
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${p === "/" ? '<link rel="preload" as="image" href="/images/hoodies-heavyweight-bale.jpg">' : ""}<title>Vintage packs · Realism Thrift</title><link rel="stylesheet" href="/shop.css"><script defer src="/shop.js"></script></head><body><div id="root"></div></body></html>`,
       "text/html;charset=utf-8",
     );
   },

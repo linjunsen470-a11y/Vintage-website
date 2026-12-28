@@ -17,6 +17,9 @@ const base = process.argv[2] || "https://preview.realismthriftglobal.com";
       await page.goto(base + "/bales");
       await page.locator(".grid article").first().waitFor();
       assert.equal(await page.locator(".grid article").count(), 12);
+      const search = page.getByRole("searchbox", { name: "Search packs" });
+      await search.fill("rtg-hd-18a");
+      assert.equal(await page.locator(".grid article").count(), 1);
       await page.getByRole("link", { name: "hoodies", exact: true }).click();
       await page
         .getByRole("combobox", { name: "Weight", exact: true })
@@ -31,11 +34,18 @@ const base = process.argv[2] || "https://preview.realismthriftglobal.com";
       assert.equal(await page.locator(".grid article").count(), 1);
       const avg = (await page.locator(".unit").innerText()).split(" ")[1];
       await page.locator(".grid a").click();
+      const photo = page.locator(".packGallery > img");
+      const first = await photo.getAttribute("src");
+      await page.locator(".packGallery button").nth(1).press("Enter");
+      assert.notEqual(await photo.getAttribute("src"), first);
+      await photo.evaluate((image) => image.decode());
       await page.getByText("Wear & defects").waitFor();
       assert((await page.locator(".yield").innerText()).includes(avg));
       await fits();
       await page.getByText("← Collection").click();
       await page.locator(".grid article").first().waitFor();
+      assert.equal(await search.inputValue(), "rtg-hd-18a");
+      await search.fill("");
       assert.equal(
         await page
           .getByRole("combobox", { name: "Weight", exact: true })
