@@ -1,4 +1,9 @@
 import "reflect-metadata";
+import {
+  inspections,
+  previewOrders,
+  previewFulfillment,
+} from "./preview-inspection";
 import { testShop } from "./test-shop";
 import { adminProxy } from "./preview-admin";
 import {
@@ -26,6 +31,14 @@ async function start() {
   const internalPort = Number(process.env.PORT || 3000) + 1;
   const app = await bootstrap({
     ...config,
+    orderOptions: {
+      ...config.orderOptions,
+      process: [...config.orderOptions!.process!, previewOrders],
+    },
+    shippingOptions: {
+      ...config.shippingOptions,
+      process: [...config.shippingOptions!.process!, previewFulfillment],
+    },
     paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] },
     apiOptions: {
       ...config.apiOptions,
@@ -40,12 +53,14 @@ async function start() {
       requireVerification: false,
     },
   });
-  const shop = testShop(app);
+  const inspection = await inspections(app);
+  const shop = testShop(app, inspection);
   const admin = adminProxy(
     app.get(TransactionalConnection),
     app.get(RequestContextService),
     app.get(SessionService),
     internalPort,
+    inspection,
   );
   const repo = app
     .get(TransactionalConnection)

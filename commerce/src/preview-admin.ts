@@ -1,3 +1,5 @@
+import { desk } from "./inspection-desk";
+import type { Inspections } from "./preview-inspection";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
@@ -70,6 +72,7 @@ export function adminProxy(
   contexts: RequestContextService,
   sessions: SessionService,
   port: number,
+  inspection: Inspections,
 ) {
   async function issue() {
     const user = await db.rawConnection.getRepository(User).findOneOrFail({
@@ -92,7 +95,8 @@ export function adminProxy(
     pathname: string,
   ) => {
     const assertion = req.headers["cf-access-jwt-assertion"];
-    const api = pathname === "/admin-api";
+    const inspect = pathname === "/admin/inspection";
+    const api = pathname === "/admin-api" || (inspect && req.method === "POST");
     if (
       typeof assertion !== "string" ||
       !(await isOwner(assertion, audience))
@@ -112,6 +116,26 @@ export function adminProxy(
       res.writeHead(405);
       res.end("{}");
       return;
+    }
+    if (inspect) {
+      if (!api) {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.end(desk);
+      }
+      let raw = "";
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 2800000) {
+          res.statusCode = 413;
+          return res.end("{}");
+        }
+      }
+      try {
+        return res.end(JSON.stringify(await inspection.run(JSON.parse(raw))));
+      } catch {
+        res.statusCode = 409;
+        return res.end("{}");
+      }
     }
     const headers: Record<string, string> = {};
     if (api) {

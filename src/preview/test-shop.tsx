@@ -27,6 +27,7 @@ type Order = Delivery & {
   shipping: number;
   tax: number;
   total: number;
+  inspection?: { version: number; expired: boolean; expires: string };
   originalTotal?: number;
   items: (Line & { unitPrice: number; stock: number })[];
 };
@@ -87,11 +88,11 @@ function Totals({
   );
 }
 
-async function request(
+async function request<T = Account & { session?: string }>(
   { session }: Access,
   action: string,
   fields: Record<string, unknown>,
-): Promise<Account & { session?: string }> {
+): Promise<T> {
   const response = await fetch("/test/api", {
     method: "POST",
     headers: {
@@ -105,6 +106,96 @@ async function request(
   });
   if (!response.ok) throw response.status;
   return response.json();
+}
+
+type Evidence = { photo: string; video: string; consent: string; text: string };
+function Inspection({
+  order,
+  access,
+  run,
+  busy,
+}: {
+  order: Order;
+  access: Access;
+  run: (action: string, fields: Record<string, unknown>) => Promise<void>;
+  busy: boolean;
+}) {
+  const [media, setMedia] = useState<Evidence>();
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const { code, inspection, state } = order;
+  if (!inspection) return null;
+  const { version, expires } = inspection;
+  const pending = state === "AwaitingBuyerApproval";
+  return (
+    <div>
+      <p>
+        Inspection v{version}
+        {state === "Shipped" && " · Simulated tracking TEST-" + code}
+      </p>
+      {pending &&
+        (inspection.expired ? (
+          <p>Review expired. A new inspection is needed.</p>
+        ) : (
+          <>
+            <p>Review all bales by {new Date(expires).toUTCString()}.</p>
+            {!media ? (
+              <button
+                disabled={loading || busy}
+                onClick={async () => {
+                  setLoading(true);
+                  try {
+                    setMedia(
+                      await request<Evidence>(access, "review", {
+                        code,
+                        version,
+                      }),
+                    );
+                    setMessage("");
+                  } catch {
+                    setMessage("Review unavailable. Refresh your orders.");
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+              >
+                Review photo and video
+              </button>
+            ) : (
+              <>
+                <img
+                  style={{ width: "100%", height: "auto" }}
+                  src={media.photo}
+                  alt={"Inspection for order " + code}
+                />
+                <video
+                  style={{ width: "100%" }}
+                  controls
+                  playsInline
+                  src={media.video}
+                />
+                <p>{media.text}</p>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run("approve", { code, version, consent: media.consent })
+                  }
+                >
+                  Approve v{version} for shipment
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => run("dispute", { code, version })}
+                >
+                  Request reinspection
+                </button>
+              </>
+            )}
+            <span role="status">{message}</span>
+          </>
+        ))}
+    </div>
+  );
 }
 
 export function TestShop({ packs }: { packs: Pack[] }) {
@@ -186,7 +277,7 @@ export function TestShop({ packs }: { packs: Pack[] }) {
       } else if (status === 409) {
         setAccount(null);
         setError(
-          "The bag, stock or price changed. Refresh cart and orders to review the latest details.",
+          "The order, inspection or price changed. Refresh cart and orders to review the latest details.",
         );
       } else {
         setAccount(null);
@@ -556,6 +647,15 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                         </p>
                       ))}
                       <Totals order={order} history />
+                      {access && (
+                        <Inspection
+                          key={order.inspection?.version}
+                          order={order}
+                          access={access}
+                          run={run}
+                          busy={busy}
+                        />
+                      )}
                       {order.state === "Cancelled" && (
                         <small>
                           Vendure total after cancellation ·{" "}
