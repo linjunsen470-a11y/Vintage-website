@@ -1,4 +1,6 @@
 import "reflect-metadata";
+import { isDeepStrictEqual } from "node:util";
+import { markets, withSettings } from "./preview-settings";
 import {
   inspections,
   previewOrders,
@@ -56,13 +58,18 @@ async function start() {
     },
   });
   const inspection = await inspections(app);
-  const shop = testShop(app, inspection);
+  const settings = await markets(
+    app.get(TransactionalConnection),
+    await app.get(RequestContextService).create({ apiType: "admin" }),
+  );
+  const shop = testShop(app, inspection, settings);
   const admin = adminProxy(
     app.get(TransactionalConnection),
     app.get(RequestContextService),
     app.get(SessionService),
     internalPort,
     inspection,
+    settings,
   );
   const repo = app
     .get(TransactionalConnection)
@@ -180,6 +187,8 @@ async function start() {
       } catch {
         return fail(400);
       }
+      const config = await settings.read(countryCode);
+      if (!config.enabled) return fail(409);
       const live = await catalog();
       const local = await prices(
         CurrencyCode[bag.market.currency],
@@ -193,14 +202,18 @@ async function start() {
         )
       )
         return fail(409);
-      const quote = marketQuote(
-        bag,
-        bag.items.map(({ sku, quantity }, i) => ({
-          quantity,
-          unitPrice: local.get(sku)!.price,
-          weightKg: specs[i]!.weightKg,
-        })),
+      const quote = withSettings(config, () =>
+        marketQuote(
+          bag,
+          bag.items.map(({ sku, quantity }, i) => ({
+            quantity,
+            unitPrice: local.get(sku)!.price,
+            weightKg: specs[i]!.weightKg,
+          })),
+        ),
       );
+      if (!isDeepStrictEqual(config, await settings.read(countryCode)))
+        return fail(409);
       if (!quote.postal.valid || !(quote.grandTotalMinor > 0)) return fail(400);
       res.end(
         JSON.stringify({

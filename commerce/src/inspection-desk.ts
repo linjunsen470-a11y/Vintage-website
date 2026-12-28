@@ -10,7 +10,7 @@ button{background:#1f3b2e;color:white;border:0;cursor:pointer}button:disabled{op
 p{white-space:pre-line}section{border-top:1px solid;margin-top:2rem}
 </style>
 <a href="/admin/">Vendure orders</a>
-<h1>Bale inspection</h1>
+<a href="/admin/markets">Markets</a><h1>Bale inspection</h1>
 Staging only · Synthetic files and orders. No carrier will be contacted.
 <form id="search"><label>Order code <input id="code" required></label><button>Look up order</button></form>
 <p role="status" id="status"></p>

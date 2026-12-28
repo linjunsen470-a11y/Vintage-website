@@ -366,6 +366,8 @@ export function calculateBaleDeliveryQuote(params: {
   currencyOverride?: SupportedCurrency;
   usNexusStates?: string[];
   fx?: FxRatesConfig;
+  rates?: ForwarderRateRow[];
+  vat?: number;
 }): DeliveryQuoteResult {
   const market = getMarketByCountry(params.countryCode);
   if (!market) {
@@ -398,13 +400,13 @@ export function calculateBaleDeliveryQuote(params: {
     }
 
     const rateRow =
-      FORWARDER_RATE_TABLE.find(
+      (params.rates ?? FORWARDER_RATE_TABLE).find(
         (r) =>
           r.zone === market.zone &&
           item.weightKg >= r.minWeightKg &&
           item.weightKg <= r.maxWeightKg
       ) ??
-      FORWARDER_RATE_TABLE.find(
+      (params.rates ?? FORWARDER_RATE_TABLE).find(
         (r) => r.zone === market.zone && r.maxWeightKg === 50
       )!;
 
@@ -442,7 +444,7 @@ export function calculateBaleDeliveryQuote(params: {
     // UK & EU: Unified VAT-inclusive retail pricing matches the seeded Vendure
     // GBP / EUR channels across all EU member states; embedded VAT is then
     // extracted using the destination country's standard VAT rate.
-    const vatRate = market.standardVatRatePercent;
+    const vatRate = params.vat ?? market.standardVatRatePercent;
     const vatMultiplier = 1 + vatRate / 100;
     const productInclVatMinor =
       currency === "GBP" || currency === "EUR"

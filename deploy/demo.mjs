@@ -16,7 +16,8 @@ export default {
         return Response.redirect(url.origin + "/admin/");
       const api =
         p === "/admin-api" ||
-        (p === "/admin/inspection" && request.method === "POST");
+        ((p === "/admin/inspection" || p === "/admin/markets") &&
+          request.method === "POST");
       if (
         api
           ? request.method !== "POST" ||

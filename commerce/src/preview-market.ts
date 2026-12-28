@@ -4,6 +4,7 @@ import {
   resolvePostalCode,
   type DeliverySpeed,
 } from "./plugins/zip-freight-tax/rates-and-rules";
+import {overrides} from "./preview-settings";
 import bales from "./seed/preview-bales.json";
 
 export type BagItem = { sku: string; quantity: number };
@@ -67,6 +68,7 @@ export function marketQuote(
 ) {
   const quote = calculateBaleDeliveryQuote({
     ...bag,
+    ...overrides(bag.countryCode),
     // Use the shared calculator for freight and rates only. Staging has
     // no registered US tax nexus, matching the seeded US channel's 0%.
     items: lines.map(({ quantity, weightKg }) => ({

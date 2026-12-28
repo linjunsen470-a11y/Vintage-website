@@ -89,3 +89,36 @@ test("inspection desk isolates the admin host, assertion and origin", async (t) 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
+
+test("market settings require admin Access and same-origin JSON", async (t) => {
+  const admin = "https://vintage-admin.realismthriftglobal.com";
+  const request = (headers) =>
+    worker.fetch(
+      new Request(admin + "/admin/markets", {
+        method: "POST",
+        headers,
+        body: '{"action":"list"}',
+      }),
+      env,
+    );
+  const headers = {
+    origin: admin,
+    "content-type": "application/json",
+    "cf-access-jwt-assertion": "admin",
+  };
+  assert.equal((await request({})).status, 403);
+  assert.equal((await request({ ...headers, origin })).status, 404);
+  assert.equal(
+    (await request({ ...headers, "content-type": "text/plain" })).status,
+    404,
+  );
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, env.QUOTE_ORIGIN + "/admin/markets");
+    assert.deepEqual(Object.fromEntries(init.headers), headers);
+    return new Response("{}");
+  });
+  assert.equal(
+    (await request({ ...headers, authorization: "Bearer ignored" })).status,
+    200,
+  );
+});

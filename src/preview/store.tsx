@@ -557,6 +557,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   );
 
   const [declined, setDeclined] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<{ key: string; quote?: Quote }>();
   const lines = useMemo(
     () => products.filter((p) => cart[p.skuCode] > 0),
@@ -615,7 +616,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [valid, key, lines, market, speed, cart]);
+  }, [valid, key, lines, market, speed, cart, refresh]);
   const ready = valid && result?.key === key;
   const quote = ready ? result.quote : undefined;
   const price = (n: number) => money(n, market.currency);
@@ -630,10 +631,26 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
   const [email, setEmail] = useState(person.email);
   const [expanded, toggle] = useState(false);
   const count = lines.reduce((n, p) => n + cart[p.skuCode], 0);
-  function pay(e: React.FormEvent<HTMLFormElement>) {
+  async function pay(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!quote || pending) return;
     setPending(true);
+    try {
+      const latest = await fetch("/api/preview-quote?" + key, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(7000),
+      });
+      if (
+        !latest.ok ||
+        JSON.stringify(await latest.json()) !== JSON.stringify(quote)
+      )
+        throw Error();
+    } catch {
+      setResult(undefined);
+      setRefresh((n) => n + 1);
+      setPending(false);
+      return;
+    }
     setTimeout(() => {
       if (card !== "Visa") {
         setDeclined(true);
@@ -859,6 +876,12 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
                 )}
               </div>
             </div>
+            {refresh > 0 && (
+              <p role="alert">
+                We could not confirm the previous quote. Review the latest total
+                before trying again.
+              </p>
+            )}
             {declined && (
               <p role="alert">
                 Your card was declined. Choose another card and try again.
@@ -879,6 +902,7 @@ function Checkout({ cart, change }: { cart: Cart; change: (c: Cart) => void }) {
                       : "Pay now · " + total}
             </button>
             <p className="muted">
+              Test rates only. Duties and delivery terms are unconfirmed.{" "}
               <Video size={17} /> Your pack stays at the warehouse until you
               approve the video.
             </p>

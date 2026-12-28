@@ -6,6 +6,7 @@ import {
   getMarketByCountry,
   resolvePostalCode,
 } from "./rates-and-rules";
+import { overrides } from "../../preview-settings";
 
 /**
  * Pluggable tax calculation strategy for RealismThrift Global:
@@ -55,7 +56,7 @@ export class MarketAwareTaxLineCalculationStrategy
             market.zone === "UK"
               ? "UK VAT (Included)"
               : `${market.name} VAT (Included)`,
-          taxRate: market.standardVatRatePercent,
+          taxRate: overrides(countryCode).vat ?? market.standardVatRatePercent,
         },
       ];
     }

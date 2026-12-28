@@ -1,3 +1,5 @@
+import { marketDesk } from "./market-desk";
+import type { Markets } from "./preview-settings";
 import { desk } from "./inspection-desk";
 import type { Inspections } from "./preview-inspection";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -73,6 +75,7 @@ export function adminProxy(
   sessions: SessionService,
   port: number,
   inspection: Inspections,
+  settings: Markets,
 ) {
   async function issue() {
     const user = await db.rawConnection.getRepository(User).findOneOrFail({
@@ -95,7 +98,8 @@ export function adminProxy(
     pathname: string,
   ) => {
     const assertion = req.headers["cf-access-jwt-assertion"];
-    const inspect = pathname === "/admin/inspection";
+    const market = pathname === "/admin/markets";
+    const inspect = market || pathname === "/admin/inspection";
     const api = pathname === "/admin-api" || (inspect && req.method === "POST");
     if (
       typeof assertion !== "string" ||
@@ -120,7 +124,7 @@ export function adminProxy(
     if (inspect) {
       if (!api) {
         res.setHeader("Content-Type", "text/html; charset=utf-8");
-        return res.end(desk);
+        return res.end(market ? marketDesk : desk);
       }
       let raw = "";
       for await (const chunk of req) {
@@ -131,7 +135,13 @@ export function adminProxy(
         }
       }
       try {
-        return res.end(JSON.stringify(await inspection.run(JSON.parse(raw))));
+        return res.end(
+          JSON.stringify(
+            market
+              ? await settings.run(JSON.parse(raw))
+              : await inspection.run(JSON.parse(raw)),
+          ),
+        );
       } catch {
         res.statusCode = 409;
         return res.end("{}");

@@ -3,10 +3,13 @@
 const { chromium } = require("playwright");
 const { randomBytes } = require("node:crypto");
 const assert = require("node:assert/strict");
-const origin = "https://vintage-vendure-staging.up.railway.app";
+const disposable = process.env.LOCAL_SHOP_KEY;
+const origin = disposable
+  ? "http://127.0.0.1:43220"
+  : "https://vintage-vendure-staging.up.railway.app";
 const preview = "https://preview.realismthriftglobal.com";
 const local = "http://127.0.0.1:43210";
-const key = process.env.TEST_SHOP_KEY;
+const key = disposable || process.env.TEST_SHOP_KEY;
 assert(key && key.length >= 32);
 const skus = ["RTG-HD-18A", "RTG-TR-20DK"];
 
@@ -117,7 +120,11 @@ async function test() {
       for (const item of items)
         q.append("item", item.sku + ":" + item.quantity);
       const quote = await (
-        await fetch(preview + "/api/preview-quote?" + q)
+        await fetch(
+          disposable
+            ? origin + "/quote?" + q
+            : preview + "/api/preview-quote?" + q,
+        )
       ).json();
       for (const [field, name] of Object.entries({
         subtotal: "productSubtotalMinor",
