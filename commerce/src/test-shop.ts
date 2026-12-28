@@ -1,3 +1,4 @@
+import { withSettings, type Markets } from "./preview-settings";
 import type { Inspections } from "./preview-inspection";
 import type { INestApplication } from "@nestjs/common";
 import {
@@ -32,7 +33,11 @@ function checked<T extends object>(value: T) {
   return value;
 }
 
-export function testShop(app: INestApplication, inspection: Inspections) {
+export function testShop(
+  app: INestApplication,
+  inspection: Inspections,
+  settings: Markets,
+) {
   const db = app.get(TransactionalConnection),
     contexts = app.get(RequestContextService);
   const customers = app.get(CustomerService),
@@ -311,36 +316,49 @@ export function testShop(app: INestApplication, inspection: Inspections) {
             return;
           }
           if (!bag) throw Error();
-          const active = await db
-            .getRepository(tx, Order)
-            .findOneBy({ customer: { id: customer.id }, active: true });
-          if (
-            active &&
-            (active.state !== "AddingItems" || active.orderPlacedAt)
-          )
-            throw Error();
-          if (action === "cart")
-            return saveBag(tx, customer, userId, bag, active);
-          if (!active || active.code !== code || active.totalWithTax !== total)
-            throw Error();
-          const order = await orders.findOne(tx, active.id, [...relations]);
-          if (!order || order.customer?.id !== customer.id) throw Error();
-          await reconcile(tx, order, bag);
-          checked(
-            await orders.transitionToState(tx, active.id, "ArrangingPayment"),
+          return withSettings(
+            await settings.read(bag.countryCode, tx),
+            async () => {
+              const active = await db
+                .getRepository(tx, Order)
+                .findOneBy({ customer: { id: customer.id }, active: true });
+              if (
+                active &&
+                (active.state !== "AddingItems" || active.orderPlacedAt)
+              )
+                throw Error();
+              if (action === "cart")
+                return saveBag(tx, customer, userId, bag, active);
+              if (
+                !active ||
+                active.code !== code ||
+                active.totalWithTax !== total
+              )
+                throw Error();
+              const order = await orders.findOne(tx, active.id, [...relations]);
+              if (!order || order.customer?.id !== customer.id) throw Error();
+              await reconcile(tx, order, bag);
+              checked(
+                await orders.transitionToState(
+                  tx,
+                  active.id,
+                  "ArrangingPayment",
+                ),
+              );
+              const paid = checked(
+                await orders.addPaymentToOrder(tx, active.id, {
+                  method: "dummy-payment",
+                  metadata: { simulated: true },
+                }),
+              );
+              if (
+                !("state" in paid) ||
+                paid.state !== "PaymentSettled" ||
+                paid.totalWithTax !== total
+              )
+                throw Error();
+            },
           );
-          const paid = checked(
-            await orders.addPaymentToOrder(tx, active.id, {
-              method: "dummy-payment",
-              metadata: { simulated: true },
-            }),
-          );
-          if (
-            !("state" in paid) ||
-            paid.state !== "PaymentSettled" ||
-            paid.totalWithTax !== total
-          )
-            throw Error();
         });
       }
       if (action === "verify") {

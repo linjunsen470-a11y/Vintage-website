@@ -10,6 +10,7 @@ import {
   type DeliverySpeed,
   type SupportedCurrency,
 } from "./rates-and-rules";
+import { overrides } from "../../preview-settings";
 
 /**
  * Checks whether the order's shipping address belongs to one of the 29 supported
@@ -104,6 +105,7 @@ export const zipForwarderShippingCalculator = new ShippingCalculator({
       speed,
       items,
       currencyOverride: currency,
+      ...overrides(countryCode),
     });
 
     return {
