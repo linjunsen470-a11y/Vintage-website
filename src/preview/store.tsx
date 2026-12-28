@@ -1,5 +1,11 @@
 /* eslint-disable @next/next/no-img-element, @next/next/no-html-link-for-pages */
-import { ShoppingBag, UserRound, LockKeyhole, Video } from "lucide-react";
+import {
+  Search,
+  ShoppingBag,
+  UserRound,
+  LockKeyhole,
+  Video,
+} from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -91,11 +97,45 @@ const label = (p: BaleProduct) => (
     pieces
   </small>
 );
+function PackGallery({ pack }: { pack: BaleProduct }) {
+  const [photo, setPhoto] = useState(pack.heroImage);
+  const images = [...new Set([pack.heroImage, ...pack.galleryImages])];
+  const descriptions: Record<string, string> = {
+    "/images/hoodies-heavyweight-bale.jpg": "heavyweight hoodies beside a bale",
+    "/images/hoodies-collegiate-stack.jpg": "stacks of folded hoodies",
+    "/images/trousers-workwear-bale.jpg": "folded workwear trousers",
+    "/images/denim-corduroy-stack.jpg": "denim and corduroy samples",
+    "/images/cargo-fatigue-trousers.jpg": "cargo and fatigue trousers",
+    "/images/grading-flatlay-measure.jpg": "garment measurement example",
+    "/images/hero-bale-warehouse.jpg": "bales in the warehouse",
+    "/images/inspection-video-still.jpg": "packing inspection example",
+  };
+  const description = (url: string) => descriptions[url] || pack.title;
+  return (
+    <figure className="packGallery">
+      <img src={photo} alt={description(photo)} fetchPriority="high" />
+      <figcaption>
+        {images.map((src) => (
+          <button
+            key={src}
+            aria-label={"Show " + description(src)}
+            aria-pressed={src === photo}
+            onClick={() => setPhoto(src)}
+          >
+            <img src={src} alt="" />
+          </button>
+        ))}
+        <span>Sample photos. Pack contents vary.</span>
+      </figcaption>
+    </figure>
+  );
+}
+
 function Shop({ add }: { add: (p: BaleProduct) => void }) {
   const active = products.find((p) => path === "/bales/" + p.slug);
   const [filters, setFilters] = useState(() => {
     const selected = new URLSearchParams();
-    for (const name of ["category", "weight", "grade", "sort"]) {
+    for (const name of ["category", "weight", "grade", "sort", "q"]) {
       const value = params.get(name);
       if (value) selected.set(name, value);
     }
@@ -106,11 +146,22 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
     if (value) next.set(name, value);
     else next.delete(name);
     setFilters(next);
-    history.replaceState(null, "", "/bales?" + next);
+    history.replaceState(
+      null,
+      "",
+      path === "/" ? "/?" + next + "#shop" : "/bales?" + next,
+    );
   }
   const filter = filters.get("category") || "all";
+  const terms = (filters.get("q") || "").trim().toLowerCase().split(/\s+/);
   const shown = products.filter(
     (p) =>
+      terms.every((term) =>
+        [p.title, p.skuCode, p.category, p.grade, p.weightKg + "kg", p.subtitle]
+          .join(" ")
+          .toLowerCase()
+          .includes(term),
+      ) &&
       (filter === "all" ||
         filter === p.category ||
         (filter === "trial" && p.weightKg <= 20)) &&
@@ -132,13 +183,16 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
     );
   if (active)
     return (
-      <section className="split">
-        <img src={active.heroImage} alt={active.title} />
+      <section className="split product">
+        <PackGallery pack={active} />
         <article>
           <a href={"/bales?" + filters}>← Collection</a>
           <h1>{active.title}</h1>
           {label(active)}
           <h2>US {money(active.exFactoryUsd * 100)} / pack</h2>
+          <button disabled={!active.stockCount} onClick={() => add(active)}>
+            {active.stockCount ? "Add to bag →" : "Sold out"}
+          </button>
           <p className="yield">
             About {average(active)} per piece
             <br />
@@ -148,7 +202,6 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
             </span>
           </p>
           <p>{active.subtitle}</p>
-          <button onClick={() => add(active)}>Add to bag →</button>
           <p>
             Delivery and tax estimated at checkout. Review the packing video
             before dispatch.
@@ -177,28 +230,40 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
       {path === "/" && (
         <section className="hero">
           <div>
-            <small>Realism Thrift / Guangzhou</small>
-            <h1>
-              Vintage by
-              <br />
-              the bale.
-            </h1>
+            <small>RealismThrift · Guangzhou</small>
+            <h1>Vintage packs</h1>
             <p>
-              Graded hoodies and trousers, packed in 15–45 kg lots. See your
-              selection before it ships.
+              Buy graded hoodies and trousers by the pack, from 15 to 45 kg.
+              Compare estimated piece counts and prices.
             </p>
             <a className="btn" href="#shop">
               Shop the collection ↓
             </a>
+            <a className="trialLink" href="/bales?category=trial">
+              Start with 15–20 kg →
+            </a>
           </div>
           <img
+            fetchPriority="high"
             src="/images/hoodies-heavyweight-bale.jpg"
             alt="Graded heavyweight vintage hoodies"
           />
         </section>
       )}
       <section id="shop">
-        <h2>Shop by the pack</h2>
+        <div className="shopHeading">
+          <h2>Shop by the pack</h2>
+          <label className="packSearch">
+            <Search size={18} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search packs"
+              placeholder="Search packs by style, kg or SKU"
+              value={filters.get("q") || ""}
+              onChange={(e) => change("q", e.target.value)}
+            />
+          </label>
+        </div>
         <nav aria-label="Collections">
           {Array.from(
             new Set(["all", ...products.map((p) => p.category), "trial"]),
@@ -254,7 +319,7 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
           </label>
           <a href="/bales">Clear filters</a>
         </div>
-        <p role="status">
+        <p className="results" role="status">
           {shown.length
             ? shown.length +
               (shown.length === 1 ? " pack" : " packs") +
@@ -265,13 +330,27 @@ function Shop({ add }: { add: (p: BaleProduct) => void }) {
           {shown.map((p) => (
             <article key={p.slug}>
               <a href={"/bales/" + p.slug + "?" + filters}>
-                <img src={p.heroImage} alt={p.title} />
-                {label(p)}
+                <div className="packPhoto">
+                  <img src={p.heroImage} alt="" loading="lazy" />
+                  <strong>{p.weightKg} kg</strong>
+                </div>
                 <h3>{p.title}</h3>
+                <div className="packSpec">
+                  {p.grade} · Est. {p.pieceCountMin}–{p.pieceCountMax} pieces
+                </div>
+                <strong>{money(p.exFactoryUsd * 100)} / pack</strong>
                 <p className="unit">Est. {average(p)} / piece</p>
               </a>
-              <button onClick={() => add(p)}>
-                Add to bag · {money(p.exFactoryUsd * 100)}
+              <button
+                disabled={!p.stockCount}
+                aria-label={
+                  p.stockCount
+                    ? "Add to bag: " + p.title
+                    : "Sold out: " + p.title
+                }
+                onClick={() => add(p)}
+              >
+                {p.stockCount ? "Add to bag +" : "Sold out"}
               </button>
             </article>
           ))}
@@ -1170,7 +1249,7 @@ function App() {
         <footer>
           <a href="/test">Test checkout</a> · Realism Thrift · Retail &nbsp; /
           &nbsp; <a href="/bulk">Bulk orders</a> ·{" "}
-          <a href="https://realismthrift.com/">Our wholesale site ↗</a>
+          <a href="https://realismthrift.com/">RealismThrift wholesale ↗</a>
         </footer>
       </main>
     </>
