@@ -14,7 +14,9 @@ export default {
         return Response.redirect(url.origin + "/cdn-cgi/access/logout");
       if (p === "/" || p === "/admin")
         return Response.redirect(url.origin + "/admin/");
-      const api = p === "/admin-api";
+      const api =
+        p === "/admin-api" ||
+        (p === "/admin/inspection" && request.method === "POST");
       if (
         api
           ? request.method !== "POST" ||
@@ -90,6 +92,9 @@ export default {
           "x-robots-tag": "noindex, nofollow",
           "referrer-policy": "no-referrer",
           "content-security-policy":
+            (p === "/test" || p === "/test/"
+              ? "img-src 'self' data:; media-src 'self' data:; "
+              : "") +
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         },
       });

@@ -1,3 +1,4 @@
+import type { Inspections } from "./preview-inspection";
 import type { INestApplication } from "@nestjs/common";
 import {
   AuthService,
@@ -31,7 +32,7 @@ function checked<T extends object>(value: T) {
   return value;
 }
 
-export function testShop(app: INestApplication) {
+export function testShop(app: INestApplication, inspection: Inspections) {
   const db = app.get(TransactionalConnection),
     contexts = app.get(RequestContextService);
   const customers = app.get(CustomerService),
@@ -61,6 +62,7 @@ export function testShop(app: INestApplication) {
       })),
     );
     return {
+      inspection: o.active ? undefined : await inspection.summary(ctx, o),
       code: o.code,
       state: o.state,
       total: o.totalWithTax,
@@ -203,6 +205,8 @@ export function testShop(app: INestApplication) {
         speed,
         code,
         total,
+        version,
+        consent,
       } = JSON.parse(raw);
       const ctx = await contexts.create({ apiType: "shop" });
       let session: string | undefined;
@@ -236,7 +240,16 @@ export function testShop(app: INestApplication) {
         if (!("token" in auth)) return reply(401);
         session = auth.token;
       } else if (
-        !["status", "cart", "pay", "cancel", "verify"].includes(action)
+        ![
+          "status",
+          "cart",
+          "pay",
+          "cancel",
+          "verify",
+          "review",
+          "approve",
+          "dispute",
+        ].includes(action)
       )
         return reply(400);
       const token = session || req.headers["x-test-session"];
@@ -251,6 +264,13 @@ export function testShop(app: INestApplication) {
       const userId = cached.user.id;
       const customer = await customers.findOneByUserId(ctx, userId);
       if (!customer) return reply(401);
+      if (["review", "approve", "dispute"].includes(action)) {
+        const result = await inspection.run(
+          { action, code, version, consent },
+          customer.id,
+        );
+        if (action === "review") return reply(200, result);
+      }
       if (["cart", "pay", "cancel"].includes(action)) {
         const bag =
           action === "cancel"

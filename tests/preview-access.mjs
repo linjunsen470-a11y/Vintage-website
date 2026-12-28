@@ -53,3 +53,39 @@ test("only the assertion, session and content type reach the fixed origin", asyn
   assert.equal(result.status, 403);
   assert.equal(result.headers.get("cache-control"), "no-store");
 });
+
+test("inspection desk isolates the admin host, assertion and origin", async (t) => {
+  const host = "https://vintage-admin.realismthriftglobal.com";
+  const desk = (headers) =>
+    worker.fetch(
+      new Request(host + "/admin/inspection", {
+        method: "POST",
+        body: "{}",
+        headers: {
+          origin: host,
+          "content-type": "application/json",
+          ...headers,
+        },
+      }),
+      env,
+    );
+  assert.equal((await desk({})).status, 403);
+  const creds = { "cf-access-jwt-assertion": "admin-fixture" };
+  assert.equal((await desk({ ...creds, origin })).status, 404);
+  assert.equal((await post(creds, "/admin/inspection")).status, 405);
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, env.QUOTE_ORIGIN + "/admin/inspection");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers.get("authorization"), null);
+    assert.equal(init.headers.get("x-test-session"), null);
+    assert.equal(init.headers.get("cf-access-jwt-assertion"), "admin-fixture");
+    return new Response("{}");
+  });
+  const response = await desk({
+    ...creds,
+    authorization: "Bearer fixture",
+    "x-test-session": "buyer",
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+});
