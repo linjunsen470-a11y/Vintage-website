@@ -14,10 +14,7 @@ import {
 import { createServer } from "node:http";
 import { config } from "./vendure-config";
 import bales from "./seed/preview-bales.json";
-import {
-  calculateBaleDeliveryQuote,
-  SUPPORTED_MARKETS,
-} from "./plugins/zip-freight-tax/rates-and-rules";
+import { parseBag, marketQuote } from "./preview-market";
 
 async function start() {
   if (
@@ -53,9 +50,15 @@ async function start() {
   const repo = app
     .get(TransactionalConnection)
     .rawConnection.getRepository(ProductVariantPrice);
-  async function prices() {
+  async function prices(
+    currencyCode = CurrencyCode.USD,
+    channelOrToken?: string,
+  ) {
+    const { channelId } = await app
+      .get(RequestContextService)
+      .create({ apiType: "shop", channelOrToken });
     const rows = await repo.find({
-      where: { currencyCode: CurrencyCode.USD },
+      where: { currencyCode, channelId },
       relations: ["variant", "variant.stockLevels"],
     });
     return new Map(
@@ -94,9 +97,13 @@ async function start() {
         {
           sku,
           price: row.price,
-          stockCount: Math.max(0, row.variant.stockLevels.reduce(
-            (n, level) => n + level.stockOnHand - level.stockAllocated, 0,
-          )),
+          stockCount: Math.max(
+            0,
+            row.variant.stockLevels.reduce(
+              (n, level) => n + level.stockOnHand - level.stockAllocated,
+              0,
+            ),
+          ),
           weightKg,
           pieceCountMin,
           pieceCountMax,
@@ -136,43 +143,57 @@ async function start() {
         speed = q.get("speed");
       const lines = q.getAll("item");
       if (
-        !SUPPORTED_MARKETS.some((m) => m.code === countryCode) ||
-        !/^[a-z0-9 -]{2,12}$/i.test(postalCode) ||
-        (speed !== "express" && speed !== "standard") ||
         !lines.length ||
-        lines.length > bales.length
+        lines.length > bales.length ||
+        lines.some((line) => !/^RTG-[A-Z0-9-]+:[1-9]\d?$/.test(line)) ||
+        (speed !== "standard" && speed !== "express")
       )
         return fail(400);
-      const seen = new Set<string>();
-      for (const line of lines) {
-        const [sku] = line.split(":");
-        const b = bales.find((b) => b.sku === sku);
-        if (
-          !b ||
-          seen.has(sku) ||
-          !/^RTG-[A-Z0-9-]+:[1-9]\d?$/.test(line)
-        )
-          return fail(400);
-        seen.add(sku);
+      let bag;
+      try {
+        bag = parseBag(
+          lines.map((line) => {
+            const [sku, quantity] = line.split(":");
+            return { sku, quantity: Number(quantity) };
+          }),
+          countryCode,
+          postalCode,
+          speed,
+        );
+      } catch {
+        return fail(400);
       }
       const live = await catalog();
-      const specs = lines.map((line) =>
-        live.find((p) => p.sku === line.split(":")[0]),
+      const local = await prices(
+        CurrencyCode[bag.market.currency],
+        bag.channelOrToken,
       );
-      if (specs.some((p, i) => !p || Number(lines[i].split(":")[1]) > p.stockCount)) return fail(409);
-      const items = specs.map((spec, i) => ({
-        quantity: Number(lines[i].split(":")[1]),
-        baseProductPriceUsdCents: spec!.price,
-        weightKg: spec!.weightKg,
-      }));
-      const quote = calculateBaleDeliveryQuote({
-        items,
-        countryCode,
-        postalCode,
-        speed,
-      });
+      const specs = bag.items.map(({ sku }) => live.find((p) => p.sku === sku));
+      if (
+        specs.some(
+          (p, i) =>
+            !p || bag.items[i].quantity > p.stockCount || !local.has(p.sku),
+        )
+      )
+        return fail(409);
+      const quote = marketQuote(
+        bag,
+        bag.items.map(({ sku, quantity }, i) => ({
+          quantity,
+          unitPrice: local.get(sku)!.price,
+          weightKg: specs[i]!.weightKg,
+        })),
+      );
       if (!quote.postal.valid || !(quote.grandTotalMinor > 0)) return fail(400);
-      res.end(JSON.stringify({ ...quote, specs }));
+      res.end(
+        JSON.stringify({
+          ...quote,
+          specs: specs.map((p) => ({
+            ...p,
+            unitPrice: local.get(p!.sku)!.price,
+          })),
+        }),
+      );
     } catch {
       fail(503);
     }

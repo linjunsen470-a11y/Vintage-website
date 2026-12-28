@@ -2,70 +2,164 @@
 import { useEffect, useState, useRef } from "react";
 import type { BaleProduct } from "../lib/catalog";
 
-type Pack = Pick<
-  BaleProduct,
-  "skuCode" | "heroImage" | "title" | "exFactoryUsd" | "weightKg"
->;
-type Order = {
+import {
+  SUPPORTED_MARKETS,
+  getMarketByCountry,
+  resolvePostalCode,
+  formatCurrencyMinor,
+  type DeliverySpeed,
+  type SupportedCurrency,
+} from "../lib/market-pricing";
+
+type Pack = Pick<BaleProduct, "skuCode" | "heroImage" | "title" | "weightKg">;
+type Delivery = {
+  countryCode: string;
+  postalCode: string;
+  speed: DeliverySpeed;
+};
+type Line = { sku: string; quantity: number };
+type Order = Delivery & {
   code: string;
   state: string;
-  sku: string;
+  currency: SupportedCurrency;
+  pricesIncludeTax: boolean;
+  subtotal: number;
+  shipping: number;
+  tax: number;
   total: number;
   originalTotal?: number;
-  stock: number;
+  items: (Line & { unitPrice: number; stock: number })[];
 };
 type Account = { cart: Order | null; orders: Order[] };
-type Access = { key: string; session: string; username: string };
-const storageKey = "vintage:test-access";
-const usd = (amount: number) => "$" + (amount / 100).toFixed(2);
+type Access = { session: string; username: string };
+const storageKey = "vintage:test-session";
+const defaults: Delivery = {
+  countryCode: "US",
+  postalCode: "90210",
+  speed: "standard",
+};
+
+function restoreSession(): Access | null {
+  try {
+    // Retire the pre-Access session, which stored a staging credential.
+    sessionStorage.removeItem("vintage:test-access");
+    return JSON.parse(sessionStorage.getItem(storageKey) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function money(order: Order, amount: number) {
+  return formatCurrencyMinor(amount, order.currency, 2);
+}
+
+function Totals({
+  order,
+  history = false,
+}: {
+  order: Order;
+  history?: boolean;
+}) {
+  return (
+    <div className="testTotals">
+      {order.state !== "Cancelled" && (
+        <>
+          <p className="row">
+            Subtotal <span>{money(order, order.subtotal)}</span>
+          </p>
+          <p className="row">
+            {order.speed === "express" ? "Express" : "Standard"} delivery
+            <span>{money(order, order.shipping)}</span>
+          </p>
+          <p className="row">
+            {order.pricesIncludeTax ? "VAT included" : "Sales tax"}
+            <span>{money(order, order.tax)}</span>
+          </p>
+        </>
+      )}
+      <p className="row">
+        {history ? "Original total" : "Delivered total"}
+        <strong>
+          {order.currency} {money(order, order.originalTotal ?? order.total)}
+        </strong>
+      </p>
+    </div>
+  );
+}
 
 async function request(
-  { key, session }: Access,
+  { session }: Access,
   action: string,
-  fields: Record<string, string | number>,
+  fields: Record<string, unknown>,
 ): Promise<Account & { session?: string }> {
-  const response = await fetch("/api/test", {
+  const response = await fetch("/test/api", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + key,
       "x-test-session": session,
     },
     body: JSON.stringify({ action, ...fields }),
     redirect: "error",
-    credentials: "omit",
-    signal: AbortSignal.timeout(20000),
+    credentials: "same-origin",
+    signal: AbortSignal.timeout(45000),
   });
   if (!response.ok) throw response.status;
   return response.json();
 }
 
 export function TestShop({ packs }: { packs: Pack[] }) {
-  const [access, setAccess] = useState<Access | null>(() =>
-    JSON.parse(sessionStorage.getItem(storageKey) || "null"),
-  );
+  const [access, setAccess] = useState<Access | null>(restoreSession);
   const [account, setAccount] = useState<Account | null>(null);
   const [busy, setBusy] = useState(Boolean(access));
   const [error, setError] = useState("");
   const [register, setRegister] = useState(true);
   const [selection, setSelection] = useState("");
+  const [draft, setDraft] = useState<Delivery | null>(null);
   const cart = account?.cart;
-  const pack =
-    packs.find((p) => p.skuCode === (selection || cart?.sku)) || packs[0];
-  const saved = cart && cart.sku === pack?.skuCode;
+  const { countryCode, postalCode, speed } = draft ?? cart ?? defaults;
+  const delivery = { countryCode, postalCode, speed };
+  const postal = resolvePostalCode(countryCode, postalCode);
+  const items =
+    cart?.items.map(({ sku, quantity }) => ({ sku, quantity })) ?? [];
+  const pack = packs.find((p) => p.skuCode === selection) ?? packs[0];
+  const selectedItem = cart?.items.find((item) => item.sku === pack?.skuCode);
+  const current =
+    cart &&
+    cart.countryCode === countryCode &&
+    cart.postalCode === postalCode &&
+    cart.speed === speed;
+
+  function updateDelivery(next: Delivery) {
+    setDraft(next);
+    if (cart && resolvePostalCode(next.countryCode, next.postalCode).valid) {
+      void run("cart", { ...next, items });
+    }
+  }
+
+  function changeQuantity(sku: string, quantity: number) {
+    const next = items.map((item) =>
+      item.sku === sku ? { sku, quantity } : item,
+    );
+    if (!items.some((item) => item.sku === sku)) next.push({ sku, quantity });
+    void run("cart", {
+      ...delivery,
+      items: next.filter((item) => item.quantity > 0),
+    });
+  }
 
   function forget() {
     sessionStorage.removeItem(storageKey);
     setAccess(null);
     setAccount(null);
     setSelection("");
+    setDraft(null);
     setError("");
     setRegister(false);
   }
 
   async function run(
     action: string,
-    fields: Record<string, string | number> = {},
+    fields: Record<string, unknown> = {},
     auth = access,
   ) {
     if (!auth) return;
@@ -80,15 +174,20 @@ export function TestShop({ packs }: { packs: Pack[] }) {
         setAccess(next);
       }
       setAccount(result);
-      setSelection("");
+      setDraft(result.cart || action === "status" ? null : delivery);
     } catch (status) {
       if (!auth.session) {
         setError(
-          "Check the staging key and test credentials. If already registered, sign in.",
+          "Check your test credentials. If already registered, sign in.",
         );
       } else if (status === 401 || status === 403) {
         forget();
         setError("Access expired or denied. Sign in again.");
+      } else if (status === 409) {
+        setAccount(null);
+        setError(
+          "The bag, stock or price changed. Refresh cart and orders to review the latest details.",
+        );
       } else {
         setAccount(null);
         setError(
@@ -150,7 +249,6 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                   register ? "register" : "login",
                   { username, password: String(form.get("password")) },
                   {
-                    key: String(form.get("key")).trim(),
                     username,
                     session: "",
                   },
@@ -164,15 +262,6 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                 details.
               </p>
               <fieldset disabled={busy}>
-                <label>
-                  Staging access key
-                  <input
-                    required
-                    type="password"
-                    name="key"
-                    autoComplete="off"
-                  />
-                </label>
                 <label>
                   Test username (4–24 lowercase letters or digits)
                   <input
@@ -225,7 +314,7 @@ export function TestShop({ packs }: { packs: Pack[] }) {
             />
           </section>
         ) : (
-          <section className="bag">
+          <section className="bag testBag">
             <h1>Test checkout</h1>
             <div className="row">
               <span>{access.username}@example.invalid</span>
@@ -237,80 +326,209 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                 Refresh cart and orders
               </button>
             </div>
-            {busy && <p role="status">Updating your test account…</p>}
+            <div className="testStatus" role="status">
+              {busy
+                ? "Updating your test account…"
+                : cart && current
+                  ? `Bag ${cart.code} · ${cart.currency} ${money(cart, cart.total)}`
+                  : null}
+            </div>
             {error && <p role="alert">{error}</p>}
             {account && (
-              <fieldset className="columns" disabled={busy}>
+              <fieldset className="columns" disabled={busy} aria-busy={busy}>
                 <article>
                   <h2>Your test bag</h2>
-                  {pack ? (
+                  <label>
+                    Destination
+                    <select
+                      name="countryCode"
+                      value={countryCode}
+                      onChange={(event) => {
+                        const market = getMarketByCountry(event.target.value);
+                        updateDelivery({
+                          countryCode: market.code,
+                          postalCode:
+                            market.code === "US"
+                              ? "90210"
+                              : market.code === "GB"
+                                ? "SW1A 1AA"
+                                : market.postalPlaceholder,
+                          speed,
+                        });
+                      }}
+                    >
+                      {SUPPORTED_MARKETS.map((market) => (
+                        <option key={market.code} value={market.code}>
+                          {market.name} · {market.currency}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="two">
+                    <label>
+                      Sample postal code
+                      <input
+                        name="postalCode"
+                        autoComplete="off"
+                        maxLength={10}
+                        value={postalCode}
+                        aria-invalid={!postal.valid}
+                        aria-describedby={
+                          !postal.valid ? "postalError" : undefined
+                        }
+                        onChange={(event) =>
+                          setDraft({
+                            ...delivery,
+                            postalCode: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Delivery
+                      <select
+                        name="speed"
+                        value={speed}
+                        onChange={(event) =>
+                          updateDelivery({
+                            ...delivery,
+                            speed: event.target.value as DeliverySpeed,
+                          })
+                        }
+                      >
+                        <option value="standard">Standard</option>
+                        <option value="express">Express</option>
+                      </select>
+                    </label>
+                  </div>
+                  {!postal.valid && (
+                    <p id="postalError" role="alert">
+                      {postal.error || "Enter a sample postal code."}
+                    </p>
+                  )}
+                  <p className="muted">
+                    We use a sample address and WhatsApp number. Use test data
+                    only.
+                  </p>
+                  {pack && (
                     <>
                       <label>
-                        Choose one pack
+                        Choose a pack
                         <select
+                          name="sku"
                           value={pack.skuCode}
                           onChange={(e) => setSelection(e.target.value)}
                         >
                           {packs.map((p) => (
                             <option key={p.skuCode} value={p.skuCode}>
-                              {p.skuCode} · {p.weightKg} kg
+                              {p.skuCode} · {p.weightKg} kg · {p.title}
                             </option>
                           ))}
                         </select>
                       </label>
-                      <div className="line item">
-                        <img src={pack.heroImage} alt="" />
+                      <button
+                        disabled={
+                          !postal.valid ||
+                          (!!selectedItem &&
+                            selectedItem.quantity >=
+                              Math.min(99, selectedItem.stock))
+                        }
+                        onClick={() =>
+                          changeQuantity(
+                            pack.skuCode,
+                            (selectedItem?.quantity ?? 0) + 1,
+                          )
+                        }
+                      >
+                        Add to bag and get total
+                      </button>
+                    </>
+                  )}
+                  {!cart && (
+                    <p>
+                      {pack ? "Your bag is empty." : "No test packs available."}
+                    </p>
+                  )}
+                  {cart?.items.map(({ sku, quantity, stock, unitPrice }) => {
+                    const product = packs.find((p) => p.skuCode === sku);
+                    return (
+                      <div className="item" key={sku}>
+                        {product && <img src={product.heroImage} alt="" />}
                         <div>
-                          <strong>{pack.title}</strong>
-                          <small>{pack.skuCode} × 1</small>
-                        </div>
-                        <b>{usd(pack.exFactoryUsd * 100)}</b>
-                      </div>
-                      <p>
-                        Standard delivery to US 90210. We use a sample address
-                        and WhatsApp number.
-                      </p>
-                      {saved ? (
-                        <>
+                          <strong>{product?.title ?? sku}</strong>
                           <small>
-                            Bag {cart.code} · {cart.stock} available
+                            {sku} · {stock} available
                           </small>
-                          <p className="row">
-                            Delivered total{" "}
-                            <strong>USD {usd(cart.total)}</strong>
-                          </p>
-                          <button
-                            className="payNow"
-                            disabled={cart.stock < 1}
-                            onClick={() =>
-                              run("pay", { code: cart.code, total: cart.total, sku: cart.sku })
-                            }
-                          >
-                            Simulate payment of {usd(cart.total)}
-                          </button>
+                          {current && (
+                            <div className="heading">
+                              <span>
+                                {money(cart, unitPrice)} × {quantity}
+                              </span>
+                              <b>{money(cart, unitPrice * quantity)}</b>
+                            </div>
+                          )}
+                          <div className="stepper">
+                            <button
+                              aria-label={`Decrease ${sku}`}
+                              disabled={!postal.valid}
+                              onClick={() => changeQuantity(sku, quantity - 1)}
+                            >
+                              −
+                            </button>
+                            <span>{quantity}</span>
+                            <button
+                              aria-label={`Increase ${sku}`}
+                              disabled={
+                                !postal.valid || quantity >= Math.min(stock, 99)
+                              }
+                              onClick={() => changeQuantity(sku, quantity + 1)}
+                            >
+                              +
+                            </button>
+                          </div>
                           <button
                             className="plain"
-                            onClick={() => run("cart", { sku: pack.skuCode })}
+                            aria-label={`Remove ${sku}`}
+                            disabled={!postal.valid}
+                            onClick={() => changeQuantity(sku, 0)}
                           >
-                            Recalculate total
+                            Remove
                           </button>
-                        </>
-                      ) : (
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {cart && (
+                    <>
+                      <button
+                        className={current ? "plain" : "payNow"}
+                        disabled={!postal.valid}
+                        onClick={() => updateDelivery(delivery)}
+                      >
+                        Recalculate total
+                      </button>
+                      {current && (
                         <>
-                          {cart && <p>Saved pack · {cart.sku}</p>}
+                          <Totals order={cart} />
                           <button
                             className="payNow"
-                            onClick={() => run("cart", { sku: pack.skuCode })}
+                            disabled={cart.items.some(
+                              (item) => item.stock < item.quantity,
+                            )}
+                            onClick={() =>
+                              run("pay", {
+                                ...delivery,
+                                items,
+                                code: cart.code,
+                                total: cart.total,
+                              })
+                            }
                           >
-                            {cart
-                              ? "Replace pack and get total"
-                              : "Add to bag and get total"}
+                            Simulate payment of {money(cart, cart.total)}
                           </button>
                         </>
                       )}
                     </>
-                  ) : (
-                    <p>No test packs available.</p>
                   )}
                 </article>
                 <aside>
@@ -325,16 +543,23 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                         {order.state.replace(/([a-z])([A-Z])/g, "$1 $2")}
                       </p>
                       <small>
-                        {order.sku} × 1 · {order.stock} available
+                        {getMarketByCountry(order.countryCode).name} ·{" "}
+                        {order.postalCode}
                       </small>
-                      <p>
-                        Original total · USD{" "}
-                        {usd(order.originalTotal ?? order.total)}
-                      </p>
+                      {order.items.map((item) => (
+                        <p className="heading" key={item.sku}>
+                          <span>
+                            {item.sku} × {item.quantity}
+                            <small>{item.stock} available</small>
+                          </span>
+                          <b>{money(order, item.unitPrice * item.quantity)}</b>
+                        </p>
+                      ))}
+                      <Totals order={order} history />
                       {order.state === "Cancelled" && (
                         <small>
-                          Vendure total after cancellation · {usd(order.total)}.
-                          No charge.
+                          Vendure total after cancellation ·{" "}
+                          {money(order, order.total)}. No charge.
                         </small>
                       )}
                       {order.state === "PaymentSettled" && (
@@ -350,7 +575,7 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                                 confirm(
                                   "Cancel test order #" +
                                     order.code +
-                                    " and release its pack?",
+                                    " and release all its packs?",
                                 )
                               )
                                 void run("cancel", { code: order.code });

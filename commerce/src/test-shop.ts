@@ -8,20 +8,24 @@ import {
   SessionService,
   StockLevelService,
   TransactionalConnection,
-  type Order,
+  Order,
+  ChannelService,
+  Customer,
   type SortParameter,
   type RequestContext,
 } from "@vendure/core";
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import bales from "./seed/preview-bales.json";
-import { calculateBaleDeliveryQuote } from "./plugins/zip-freight-tax/rates-and-rules";
+import { authorizeTest } from "./preview-admin";
+import { parseBag, marketQuote, type Bag } from "./preview-market";
 
-const destination = {
-  countryCode: "US",
-  postalCode: "90210",
-  speed: "standard",
-} as const;
+const relations = [
+  "customer",
+  "lines",
+  "lines.productVariant",
+  "shippingLines",
+  "shippingLines.shippingMethod",
+  "payments",
+] as const;
 function checked<T extends object>(value: T) {
   if ("errorCode" in value) throw Error(String(value.errorCode));
   return value;
@@ -33,7 +37,7 @@ export function testShop(app: INestApplication) {
   const customers = app.get(CustomerService),
     orders = app.get(OrderService),
     levels = app.get(StockLevelService);
-  const digest = process.env.TEST_SHOP_SHA256;
+
   async function stock(
     ctx: RequestContext,
     id: ProductVariant["id"],
@@ -47,41 +51,159 @@ export function testShop(app: INestApplication) {
     return { stockOnHand, stockAllocated, stock: stockOnHand - stockAllocated };
   }
   async function view(ctx: RequestContext, o: Order) {
-    const line = o.lines[0];
+    const pricesIncludeTax = o.currencyCode !== "USD";
+    const items = await Promise.all(
+      o.lines.map(async (line) => ({
+        sku: line.productVariant.sku,
+        quantity: line.quantity || line.orderPlacedQuantity,
+        unitPrice: pricesIncludeTax ? line.unitPriceWithTax : line.unitPrice,
+        ...(await stock(ctx, line.productVariant.id)),
+      })),
+    );
     return {
       code: o.code,
       state: o.state,
       total: o.totalWithTax,
       originalTotal: o.payments[0]?.amount,
-      sku: line.productVariant.sku,
-      ...(await stock(ctx, line.productVariant.id)),
+      countryCode: o.shippingAddress.countryCode,
+      postalCode: o.shippingAddress.postalCode,
+      speed: o.shippingLines[0]?.shippingMethod?.code?.replace(
+        /-delivery$/,
+        "",
+      ),
+      currency: o.currencyCode,
+      pricesIncludeTax,
+      subtotal: pricesIncludeTax ? o.subTotalWithTax : o.subTotal,
+      shipping: o.shippingWithTax,
+      tax: o.totalWithTax - o.total,
+      items: items.sort((a, b) => a.sku.localeCompare(b.sku)),
     };
+  }
+
+  async function reconcile(tx: RequestContext, order: Order, bag: Bag) {
+    const lines = [];
+    if (
+      order.lines.length !== bag.items.length ||
+      !order.lines.length ||
+      order.shippingLines.length !== 1
+    )
+      throw Error();
+    for (const { sku, quantity } of bag.items) {
+      const line = order.lines.find((l) => l.productVariant.sku === sku);
+      if (!line || line.quantity !== quantity) throw Error();
+      const variant = await db.getRepository(tx, ProductVariant).findOneOrFail({
+        where: { id: line.productVariant.id, enabled: true },
+        relations: ["productVariantPrices", "product", "channels"],
+      });
+      const unitPrice = variant.productVariantPrices.find(
+        (p) =>
+          p.channelId === tx.channelId &&
+          p.currencyCode === bag.market.currency,
+      )?.price;
+      const weightKg = (variant.customFields as { weightKg: number }).weightKg;
+      if (
+        !variant.product?.enabled ||
+        !variant.channels.some((c) => c.id === tx.channelId) ||
+        !unitPrice ||
+        unitPrice < 0 ||
+        !(weightKg >= 15 && weightKg <= 45) ||
+        line.listPrice !== unitPrice ||
+        line.listPriceIncludesTax !== bag.market.pricesIncludeTax ||
+        (await stock(tx, variant.id, true)).stock < quantity
+      )
+        throw Error();
+      lines.push({ quantity, unitPrice, weightKg });
+    }
+    const quote = marketQuote(bag, lines);
+    const saved = await view(tx, order);
+    if (
+      saved.countryCode !== bag.countryCode ||
+      saved.postalCode !== bag.postalCode ||
+      saved.speed !== bag.speed ||
+      saved.currency !== quote.currency ||
+      saved.subtotal !== quote.productSubtotalMinor ||
+      saved.shipping !== quote.selectedShippingMinor ||
+      saved.tax !== quote.taxAmountMinor ||
+      saved.total !== quote.grandTotalMinor
+    )
+      throw Error();
+  }
+  async function saveBag(
+    tx: RequestContext,
+    customer: Customer,
+    userId: Customer["id"],
+    bag: Bag,
+    active: Order | null,
+  ) {
+    // One bag across channels. Replace only this synthetic customer's unplaced
+    // cart on currency changes, inside the same transaction as the new quote.
+    if (
+      active &&
+      (!bag.items.length || active.currencyCode !== bag.market.currency)
+    ) {
+      await orders.deleteOrder(tx, active.id);
+      active = null;
+    }
+    if (!bag.items.length) return;
+    if (!active && !(await customers.findOneByUserId(tx, userId)))
+      await app
+        .get(ChannelService)
+        .assignToChannels(tx, Customer, customer.id, [tx.channelId]);
+    const { id } = active || (await orders.create(tx, userId));
+    if (active) checked(await orders.removeAllItemsFromOrder(tx, id));
+    const variants = await db
+      .getRepository(tx, ProductVariant)
+      .findBy(bag.items.map(({ sku }) => ({ sku, enabled: true })));
+    const added = await orders.addItemsToOrder(
+      tx,
+      id,
+      bag.items.map(({ sku, quantity }) => ({
+        productVariantId: variants.find((v) => v.sku === sku)!.id,
+        quantity,
+      })),
+    );
+    if (added.errorResults.length) throw Error();
+    await orders.updateCustomFields(tx, id, { buyerWhatsapp: "+12025550123" });
+    await orders.setShippingAddress(tx, id, {
+      countryCode: bag.countryCode,
+      postalCode: bag.postalCode,
+      province: bag.province,
+      streetLine1: "1 Test Street",
+      city: "Test City",
+      fullName: "Synthetic Tester",
+    });
+    const method = (await orders.getEligibleShippingMethods(tx, id)).find(
+      (m) => m.code === bag.speed + "-delivery",
+    );
+    if (!method) throw Error();
+    checked(await orders.setShippingMethod(tx, id, [method.id]));
+    const order = await orders.findOne(tx, id, [...relations]);
+    if (!order || order.customer?.id !== customer.id) throw Error();
+    await reconcile(tx, order, bag);
   }
   return async (req: IncomingMessage, res: ServerResponse) => {
     function reply(status: number, data: object = {}) {
       res.statusCode = status;
       res.end(JSON.stringify(data));
     }
-    if (
-      req.method !== "POST" ||
-      !digest ||
-      !/^[a-f0-9]{64}$/.test(digest) ||
-      !req.headers.authorization?.startsWith("Bearer ") ||
-      !timingSafeEqual(
-        Buffer.from(digest, "hex"),
-        createHash("sha256")
-          .update(req.headers.authorization.slice(7))
-          .digest(),
-      )
-    )
-      return reply(403);
+    if (!(await authorizeTest(req))) return reply(403);
     let raw = "";
     for await (const chunk of req) {
       raw += chunk;
       if (raw.length > 1024) return reply(413);
     }
     try {
-      const { action, username, password, sku, code, total } = JSON.parse(raw);
+      const {
+        action,
+        username,
+        password,
+        items,
+        countryCode,
+        postalCode,
+        speed,
+        code,
+        total,
+      } = JSON.parse(raw);
       const ctx = await contexts.create({ apiType: "shop" });
       let session: string | undefined;
       if (action === "register" || action === "login") {
@@ -129,8 +251,18 @@ export function testShop(app: INestApplication) {
       const userId = cached.user.id;
       const customer = await customers.findOneByUserId(ctx, userId);
       if (!customer) return reply(401);
-      if (["cart", "pay", "cancel"].includes(action))
-        await db.withTransaction(ctx, async (tx) => {
+      if (["cart", "pay", "cancel"].includes(action)) {
+        const bag =
+          action === "cancel"
+            ? undefined
+            : parseBag(items, countryCode, postalCode, speed);
+        const marketCtx = bag?.channelOrToken
+          ? await contexts.create({
+              apiType: "shop",
+              channelOrToken: bag.channelOrToken,
+            })
+          : ctx;
+        await db.withTransaction(marketCtx, async (tx) => {
           // Serialize this small test lane across replicas, including retries without a cart yet.
           await db
             .getRepository(tx, ProductVariant)
@@ -152,84 +284,28 @@ export function testShop(app: INestApplication) {
             checked(
               await orders.cancelOrder(tx, {
                 orderId: order.id,
+                cancelShipping: true,
                 reason: "Cancelled simulated purchase",
               }),
             );
             return;
           }
-          const active = await orders.getActiveOrderForUser(tx, userId);
-          if (action === "cart") {
-            if (!bales.some((b) => b.sku === sku)) throw Error();
-            const variant = await db
-              .getRepository(tx, ProductVariant)
-              .findOneByOrFail({ sku, enabled: true });
-            const { id } = active || (await orders.create(tx, userId));
-            if (active) checked(await orders.removeAllItemsFromOrder(tx, id));
-            checked(await orders.addItemToOrder(tx, id, variant.id, 1));
-            await orders.updateCustomFields(tx, id, {
-              buyerWhatsapp: "+12025550123",
-            });
-            await orders.setShippingAddress(tx, id, {
-              countryCode: "US",
-              postalCode: "90210",
-              streetLine1: "1 Test Street",
-              city: "Beverly Hills",
-              province: "CA",
-              fullName: "Synthetic Tester",
-            });
-            const method = (
-              await orders.getEligibleShippingMethods(tx, id)
-            ).find((m) => m.code === "standard-delivery");
-            if (!method) throw Error();
-            checked(await orders.setShippingMethod(tx, id, [method.id]));
-            return;
-          }
-          if (!active || active.code !== code) throw Error();
-          const order = await orders.findOne(tx, active.id, [
-            "lines",
-            "lines.productVariant",
-            "shippingLines",
-          ]);
+          if (!bag) throw Error();
+          const active = await db
+            .getRepository(tx, Order)
+            .findOneBy({ customer: { id: customer.id }, active: true });
           if (
-            !order ||
-            order.lines.length !== 1 ||
-            order.lines[0].quantity !== 1 ||
-            order.currencyCode !== "USD"
+            active &&
+            (active.state !== "AddingItems" || active.orderPlacedAt)
           )
             throw Error();
-          const variant = order.lines[0].productVariant;
-          if (
-            sku !== variant.sku ||
-            !bales.some((b) => b.sku === variant.sku) ||
-            !variant.enabled ||
-            (await stock(tx, variant.id, true)).stock < 1
-          )
+          if (action === "cart")
+            return saveBag(tx, customer, userId, bag, active);
+          if (!active || active.code !== code || active.totalWithTax !== total)
             throw Error();
-          const price = await db
-            .getRepository(tx, ProductVariant)
-            .findOneOrFail({
-              where: { id: variant.id },
-              relations: ["productVariantPrices"],
-            });
-          const usd = price.productVariantPrices.find(
-            (p) => p.channelId === tx.channelId && p.currencyCode === "USD",
-          );
-          const weightKg = (variant.customFields as { weightKg: number })
-            .weightKg;
-          if (!usd || usd.price <= 0 || !(weightKg >= 15 && weightKg <= 45))
-            throw Error();
-          const quote = calculateBaleDeliveryQuote({
-            ...destination,
-            items: [
-              { quantity: 1, weightKg, baseProductPriceUsdCents: usd.price },
-            ],
-          });
-          if (
-            total !== quote.grandTotalMinor ||
-            total !== order.totalWithTax ||
-            order.lines[0].unitPrice !== usd.price
-          )
-            throw Error();
+          const order = await orders.findOne(tx, active.id, [...relations]);
+          if (!order || order.customer?.id !== customer.id) throw Error();
+          await reconcile(tx, order, bag);
           checked(
             await orders.transitionToState(tx, active.id, "ArrangingPayment"),
           );
@@ -246,13 +322,7 @@ export function testShop(app: INestApplication) {
           )
             throw Error();
         });
-      const relations = [
-        "customer",
-        "lines",
-        "lines.productVariant",
-        "shippingLines",
-        "payments",
-      ] as const;
+      }
       if (action === "verify") {
         // Independent management-side read, restricted to this session's own order.
         const admin = await contexts.create({ apiType: "admin" });

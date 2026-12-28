@@ -1,86 +1,198 @@
-// Explicit opt-in. Creates one synthetic account and one simulated order on staging.
+// Explicit staging opt-in. Playwright loads the local bundle. Only Node sees
+// the expiring automation credential. Never attach it to a browser request.
 const { chromium } = require("playwright");
 const { randomBytes } = require("node:crypto");
 const assert = require("node:assert/strict");
+const origin = "https://vintage-vendure-staging.up.railway.app";
+const preview = "https://preview.realismthriftglobal.com";
+const local = "http://127.0.0.1:43210";
+const key = process.env.TEST_SHOP_KEY;
+assert(key && key.length >= 32);
+const skus = ["RTG-HD-18A", "RTG-TR-20DK"];
 
 async function test() {
-  const key = process.env.TEST_SHOP_KEY;
-  assert(key && key.length >= 32);
-  const origin = "https://preview.realismthriftglobal.com";
+  const { default: worker } = await import("../.wrangler/demo/worker.mjs");
+  let session;
+  const api = (body) =>
+    fetch(origin + "/test", {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + key,
+        "x-test-session": session || "",
+      },
+      body: JSON.stringify(body),
+    });
+  async function call(body, expected = 200) {
+    const r = await api(body);
+    assert.equal(r.status, expected, body.action);
+    return r.json();
+  }
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM,
   });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    });
     page.setDefaultTimeout(20000);
-    await page.goto(origin + "/test");
-    const username = "qa" + randomBytes(8).toString("hex");
-    const password = randomBytes(20).toString("hex");
-    async function submit(label) {
+    await page.route("**/*", async (route) => {
+      const req = route.request();
+      const { origin: host, pathname } = new URL(req.url());
+      if (host !== local) return route.abort();
+      let r;
+      if (pathname === "/test/api") {
+        assert(req.headers()["x-test-session"] === (session || ""));
+        r = await api(req.postDataJSON());
+      } else if (pathname === "/api/preview-catalog") {
+        r = await fetch(origin + "/catalog");
+      } else if (["/test", "/shop.js", "/shop.css"].includes(pathname)) {
+        r = await worker.fetch(
+          new Request(preview + pathname, {
+            headers: { "cf-access-jwt-assertion": "local-shell-only" },
+          }),
+          {},
+        );
+      } else return route.abort();
+      return route.fulfill({
+        status: r.status,
+        contentType: r.headers.get("content-type"),
+        body: await r.text(),
+      });
+    });
+    const button = (name) => page.getByRole("button", { name });
+    async function action(fn) {
       const response = page.waitForResponse(
-        (r) => r.url() === origin + "/api/test",
+        (r) => r.url() === local + "/test/api",
       );
-      await page.getByRole("button", { name: label }).click();
+      await fn();
       const r = await response;
-      assert.equal(r.status(), 200);
+      assert.equal(r.status(), 200, r.request().postDataJSON().action);
       return r.json();
     }
-    for (const [name, value] of Object.entries({ key, username, password }))
-      await page.locator('input[name="' + name + '"]').fill(value);
-    const { session } = await submit("Create test account");
-    assert(session);
-    const { cart } = await submit("Add to bag and get total");
-    console.log("Saved", cart);
-    const { code, total, sku } = cart;
-    const quote = await page.evaluate(
-      async (sku) =>
-        (
-          await fetch(
-            "/api/preview-quote?country=US&zip=90210&speed=standard&item=" +
-              sku +
-              ":1",
-          )
-        ).json(),
-      sku,
+    const click = (name) => action(() => button(name).click());
+    const select = (name, value) =>
+      page.locator('select[name="' + name + '"]').selectOption(value);
+    await page.goto(local + "/test");
+    await page.fill(
+      "input[name=username]",
+      "qa" + randomBytes(8).toString("hex"),
     );
-    assert.equal(total, quote.grandTotalMinor);
-    await page.reload();
-    await page.getByText("Bag " + code, { exact: false }).waitFor();
-    const call = (action, amount) =>
-      page.evaluate(
-        async ({ key, session, action, amount, code, sku }) => {
-          const r = await fetch("/api/test", {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: "Bearer " + key,
-              "x-test-session": session,
-            },
-            body: JSON.stringify({ action, code, sku, total: amount }),
-          });
-          return { status: r.status, data: await r.json() };
-        },
-        { key, session, action, amount, code, sku },
+    await page.fill("input[name=password]", randomBytes(20).toString("hex"));
+    session = (await click("Create test account")).session;
+    assert(session);
+    for (const countryCode of ["US", "GB", "DE"]) {
+      await select("sku", skus[0]);
+      await click("Add to bag and get total");
+      if (countryCode !== "US")
+        await action(() => select("countryCode", countryCode));
+      if (countryCode === "DE") await action(() => select("speed", "express"));
+      await click("Increase " + skus[0]);
+      await click("Decrease " + skus[0]);
+      await click("Increase " + skus[0]);
+      await select("sku", skus[1]);
+      const { cart } = await click("Add to bag and get total");
+      const { postalCode, speed, total, code } = cart;
+      const items = skus.map((sku, i) => ({ sku, quantity: 2 - i }));
+      const pay = {
+        action: "pay",
+        items,
+        countryCode,
+        postalCode,
+        speed,
+        total,
+        code,
+      };
+      assert.equal(cart.countryCode, countryCode);
+      assert.deepEqual(
+        cart.items.map(({ sku, quantity }) => ({ sku, quantity })),
+        items,
       );
-    assert.equal((await call("pay", total + 1)).status, 409);
-    assert.deepEqual((await call("status")).data.cart, cart);
-    const {
-      orders: [paid],
-    } = await submit(/Simulate payment of/);
-    console.log("Paid", paid);
-    assert.equal(paid.code, code);
-    assert.equal(paid.state, "PaymentSettled");
-    assert.equal(paid.sku, sku);
-    assert.equal(paid.total, total);
-    assert.equal(paid.originalTotal, total);
-    assert.equal(paid.stock, cart.stock - 1);
-    assert.equal(paid.stockAllocated, cart.stockAllocated + 1);
-    assert.equal((await call("pay", total)).status, 409);
-    await page.reload();
-    await page.getByText("#" + code).waitFor();
-    assert.deepEqual((await call("status")).data.orders, [paid]);
-    assert.deepEqual((await call("verify")).data, paid);
-    console.log("Reload, retry and admin reconciliation passed");
+      const q = new URLSearchParams({
+        country: countryCode,
+        zip: postalCode,
+        speed,
+      });
+      for (const item of items)
+        q.append("item", item.sku + ":" + item.quantity);
+      const quote = await (
+        await fetch(preview + "/api/preview-quote?" + q)
+      ).json();
+      for (const [field, name] of Object.entries({
+        subtotal: "productSubtotalMinor",
+        shipping: "selectedShippingMinor",
+        tax: "taxAmountMinor",
+        total: "grandTotalMinor",
+        pricesIncludeTax: "pricesIncludeTax",
+        currency: "currency",
+      }))
+        assert.equal(cart[field], quote[name], field);
+      assert.deepEqual((await action(() => page.reload())).cart, cart);
+      assert(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await call({ ...pay, total: total + 1 }, 409);
+      await call({ ...pay, items: items.slice(1) }, 409);
+      const verify = () => call({ action: "verify", code });
+      try {
+        const paid = (await click(/Simulate payment of/)).orders.find(
+          (o) => o.code === code,
+        );
+        assert.equal(paid.state, "PaymentSettled");
+        assert.equal(paid.originalTotal, total);
+        const expected = cart.items.map((l) => ({
+          ...l,
+          stock: l.stock - l.quantity,
+          stockAllocated: l.stockAllocated + l.quantity,
+        }));
+        assert.deepEqual(paid, {
+          ...cart,
+          items: expected,
+          originalTotal: total,
+          state: "PaymentSettled",
+        });
+        assert.deepEqual(await verify(), paid);
+        await call(pay, 409);
+        assert.deepEqual(
+          (await action(() => page.reload())).orders.find(
+            (o) => o.code === code,
+          ),
+          paid,
+        );
+        console.log(
+          countryCode,
+          code,
+          paid.currency,
+          paid.subtotal,
+          paid.shipping,
+          paid.tax,
+          paid.total,
+          expected.map((i) => i.stock),
+        );
+        page.once("dialog", (d) => d.accept());
+        await click("Cancel test order");
+      } finally {
+        // Only this freshly created account's specific order is eligible.
+        if ((await verify()).state === "PaymentSettled")
+          await call({ action: "cancel", code });
+      }
+      const cancelled = await verify();
+      assert.equal(cancelled.state, "Cancelled");
+      assert.equal(cancelled.originalTotal, total);
+      assert.deepEqual(cancelled.items, cart.items);
+      assert.deepEqual(
+        (await call({ action: "status" })).orders.find((o) => o.code === code),
+        cancelled,
+      );
+      console.log(
+        "Cancelled",
+        code,
+        cancelled.items.map((i) => i.stock),
+      );
+    }
   } finally {
     await browser.close();
   }

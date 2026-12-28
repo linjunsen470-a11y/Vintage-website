@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import {
@@ -15,7 +16,10 @@ const keys =
     ? createRemoteJWKSet(new URL("/cdn-cgi/access/certs", issuer))
     : undefined;
 
-async function isOwner(token: string | undefined) {
+async function isOwner(
+  token: string | undefined,
+  audience: string | undefined,
+) {
   if (!keys || !issuer || !audience || !owner || !token) return false;
   try {
     const { payload } = await jwtVerify(token, keys, {
@@ -30,6 +34,35 @@ async function isOwner(token: string | undefined) {
   }
 }
 
+// Separate Access audiences prevent a checkout token from authorizing admin calls.
+export async function authorizeTest(req: IncomingMessage) {
+  if (req.method !== "POST") return false;
+  const assertion = req.headers["cf-access-jwt-assertion"];
+  const checkout = process.env.TEST_ACCESS_AUD;
+  if (assertion !== undefined)
+    return (
+      typeof assertion === "string" &&
+      checkout !== audience &&
+      isOwner(assertion, checkout)
+    );
+
+  // Short-lived staging automation only. The Worker never forwards bearer keys.
+  const digest = process.env.TEST_SHOP_SHA256;
+  const expires = Date.parse(process.env.TEST_SHOP_UNTIL || "");
+  const auth = req.headers.authorization;
+  if (
+    !digest ||
+    !/^[a-f0-9]{64}$/.test(digest) ||
+    !(Date.now() < expires) ||
+    !auth?.startsWith("Bearer ")
+  )
+    return false;
+  return timingSafeEqual(
+    Buffer.from(digest, "hex"),
+    createHash("sha256").update(auth.slice(7)).digest(),
+  );
+}
+
 // Only the isolated preview owner is mapped to this staging administrator.
 // Never accept a browser-supplied Vendure session or return an internal token.
 export function adminProxy(
@@ -39,12 +72,10 @@ export function adminProxy(
   port: number,
 ) {
   async function issue() {
-    const user = await db.rawConnection
-      .getRepository(User)
-      .findOneOrFail({
-        where: { identifier: "preview-internal" },
-        relations: ["roles", "roles.channels"],
-      });
+    const user = await db.rawConnection.getRepository(User).findOneOrFail({
+      where: { identifier: "preview-internal" },
+      relations: ["roles", "roles.channels"],
+    });
     const ctx = await contexts.create({ apiType: "admin", user });
     return sessions.createNewAuthenticatedSession(
       ctx,
@@ -62,7 +93,10 @@ export function adminProxy(
   ) => {
     const assertion = req.headers["cf-access-jwt-assertion"];
     const api = pathname === "/admin-api";
-    if (typeof assertion !== "string" || !(await isOwner(assertion))) {
+    if (
+      typeof assertion !== "string" ||
+      !(await isOwner(assertion, audience))
+    ) {
       res.writeHead(403);
       res.end("{}");
       return;

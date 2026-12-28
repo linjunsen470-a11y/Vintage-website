@@ -729,3 +729,70 @@ nav a {
     padding: 6px;
   }
 }
+
+.testBag {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.testBag .columns {
+  margin-top: 0;
+}
+.testBag aside {
+  padding: clamp(18px, 3vw, 42px);
+}
+.testBag aside h2 {
+  margin-top: 0;
+}
+.testBag aside article + article {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid #1f3b2e;
+}
+.testBag .item > div {
+  flex: 1;
+  min-width: 0;
+}
+.testBag .heading {
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.testBag button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.testBag .stepper button:hover {
+  color: white;
+  background: #1f3b2e;
+}
+.testBag select,
+.testBag input {
+  min-width: 0;
+  border-radius: 6px;
+  margin: 4px 0 0;
+}
+.testBag .two {
+  flex-wrap: wrap;
+}
+.testBag .two label {
+  flex-basis: 150px;
+  margin: 0;
+}
+.testBag [aria-invalid="true"] {
+  border-color: #b54836;
+}
+.testStatus {
+  padding: 10px 0;
+  min-height: 46px;
+  color: #1f3b2e;
+}
+.testTotals .row {
+  margin: 10px 0;
+  padding-bottom: 0;
+  gap: 6px;
+  border: 0;
+}
+.testTotals .row:last-child {
+  padding-top: 12px;
+  border-top: 1px solid #ccc;
+  font-size: 18px;
+}
