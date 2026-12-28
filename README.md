@@ -145,3 +145,5 @@ The isolated preview initializes missing preview_market rows once from the exist
 Before launch confirm destinations and settlement currencies, price lists, FX source and refresh policy, carrier contracts, weight bands, remote areas and surcharges, transit times, tax registrations and nexus, product and freight tax treatment, import thresholds, customs duties, importer responsibility and any written DDP commitment. All values here are staging fixtures.
 
 Run tests/preview-order.cjs with LOCAL_SHOP_KEY against the disposable local setup above. Run tests/preview-markets.cjs with LOCAL_ADMIN_ASSERTION and SHOP_ASSERTION (same local owner, separate test audience) and CHROMIUM. The latter edits DE and shared EUR prices, checks stale checkout and placed-order amounts, then restores settings and cancels its simulated order. Never use shared credentials or a shared database for this test.
+
+See the [merchant guide](docs/preview-merchant.md) for native product, customer and order searches, discount codes and simulated refunds. With both LOCAL_ADMIN_ASSERTION and LOCAL_SHOP_KEY, tests/preview-order.cjs also creates disposable local promotions in each channel.

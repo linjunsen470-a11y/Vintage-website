@@ -83,12 +83,17 @@ async function start() {
       .create({ apiType: "shop", channelOrToken });
     const rows = await repo.find({
       where: { currencyCode, channelId },
-      relations: ["variant", "variant.stockLevels"],
+      relations: ["variant", "variant.product", "variant.stockLevels"],
     });
     return new Map(
       rows
         .filter(
-          (r) => r.variant?.enabled && !r.variant.deletedAt && r.price > 0,
+          (r) =>
+            r.variant?.enabled &&
+            !r.variant.deletedAt &&
+            r.variant.product?.enabled &&
+            !r.variant.product.deletedAt &&
+            r.price > 0,
         )
         .map((r) => [r.variant.sku, r]),
     );

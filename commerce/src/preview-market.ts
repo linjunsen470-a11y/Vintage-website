@@ -4,7 +4,7 @@ import {
   resolvePostalCode,
   type DeliverySpeed,
 } from "./plugins/zip-freight-tax/rates-and-rules";
-import {overrides} from "./preview-settings";
+import { overrides } from "./preview-settings";
 import bales from "./seed/preview-bales.json";
 
 export type BagItem = { sku: string; quantity: number };
@@ -64,7 +64,12 @@ export type Bag = ReturnType<typeof parseBag>;
 // from USD. Vendure rounds tax separately for each line and shipping.
 export function marketQuote(
   bag: Bag,
-  lines: { quantity: number; unitPrice: number; weightKg: number }[],
+  lines: {
+    quantity: number;
+    unitPrice: number;
+    weightKg: number;
+    discountedTotal?: number;
+  }[],
 ) {
   const quote = calculateBaleDeliveryQuote({
     ...bag,
@@ -78,7 +83,9 @@ export function marketQuote(
     })),
     usNexusStates: [],
   });
-  const amounts = lines.map((l) => l.unitPrice * l.quantity);
+  const amounts = lines.map(
+    (l) => l.discountedTotal ?? l.unitPrice * l.quantity,
+  );
   const productSubtotalMinor = amounts.reduce((a, b) => a + b, 0);
   const tax = quote.taxRatePercent / 100;
   const gross = productSubtotalMinor + quote.selectedShippingMinor;

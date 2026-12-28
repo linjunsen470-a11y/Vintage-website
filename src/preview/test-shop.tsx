@@ -29,6 +29,8 @@ type Order = Delivery & {
   total: number;
   inspection?: { version: number; expired: boolean; expires: string };
   originalTotal?: number;
+  coupon?: { code: string; amount: number };
+  refunds?: { state: string; total: number }[];
   items: (Line & { unitPrice: number; stock: number })[];
 };
 type Account = { cart: Order | null; orders: Order[] };
@@ -63,10 +65,17 @@ function Totals({
 }) {
   return (
     <div className="testTotals">
+      {order.coupon && (
+        <p className="row">
+          Discount · {order.coupon.code}
+          <span>−{money(order, order.coupon.amount)}</span>
+        </p>
+      )}
       {order.state !== "Cancelled" && (
         <>
           <p className="row">
-            Subtotal <span>{money(order, order.subtotal)}</span>
+            {order.coupon ? "After discount" : "Subtotal"}{" "}
+            <span>{money(order, order.subtotal)}</span>
           </p>
           <p className="row">
             {order.speed === "express" ? "Express" : "Standard"} delivery
@@ -204,6 +213,7 @@ export function TestShop({ packs }: { packs: Pack[] }) {
   const [busy, setBusy] = useState(Boolean(access));
   const [error, setError] = useState("");
   const [register, setRegister] = useState(true);
+  const [coupon, setCoupon] = useState("");
   const [selection, setSelection] = useState("");
   const [draft, setDraft] = useState<Delivery | null>(null);
   const cart = account?.cart;
@@ -243,6 +253,7 @@ export function TestShop({ packs }: { packs: Pack[] }) {
     setAccess(null);
     setAccount(null);
     setSelection("");
+    setCoupon("");
     setDraft(null);
     setError("");
     setRegister(false);
@@ -257,7 +268,14 @@ export function TestShop({ packs }: { packs: Pack[] }) {
     setBusy(true);
     setError("");
     try {
-      const result = await request(auth, action, fields);
+      const result = await request(
+        auth,
+        action,
+        action === "cart" || action === "pay"
+          ? { coupon: cart?.coupon?.code, ...fields }
+          : fields,
+      );
+      if (action === "cart") setCoupon("");
       if (!auth.session) {
         if (!result.session) throw 401;
         const next = { ...auth, session: result.session };
@@ -274,6 +292,10 @@ export function TestShop({ packs }: { packs: Pack[] }) {
       } else if (status === 401 || status === 403) {
         forget();
         setError("Access expired or denied. Sign in again.");
+      } else if (status === 409 && action === "cart" && fields.coupon) {
+        setError(
+          "Couldn’t apply this code. Check the code, delivery country and bag.",
+        );
       } else if (status === 409) {
         setAccount(null);
         setError(
@@ -600,6 +622,41 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                       </button>
                       {current && (
                         <>
+                          {cart.coupon ? (
+                            <button
+                              className="plain"
+                              onClick={() =>
+                                run("cart", { ...delivery, items, coupon: "" })
+                              }
+                            >
+                              Remove discount
+                            </button>
+                          ) : (
+                            <>
+                              <label>
+                                Discount code
+                                <input
+                                  name="coupon"
+                                  maxLength={64}
+                                  value={coupon}
+                                  onChange={(e) => setCoupon(e.target.value)}
+                                />
+                              </label>
+                              <button
+                                className="plain"
+                                disabled={!coupon.trim()}
+                                onClick={() =>
+                                  run("cart", {
+                                    ...delivery,
+                                    items,
+                                    coupon: coupon.trim(),
+                                  })
+                                }
+                              >
+                                Apply code
+                              </button>
+                            </>
+                          )}
                           <Totals order={cart} />
                           <button
                             className="payNow"
@@ -662,29 +719,36 @@ export function TestShop({ packs }: { packs: Pack[] }) {
                           {money(order, order.total)}. No charge.
                         </small>
                       )}
-                      {order.state === "PaymentSettled" && (
-                        <>
-                          <p>
-                            Reserved. Dispatch requires inspection and buyer
-                            approval.
-                          </p>
-                          <button
-                            className="plain"
-                            onClick={() => {
-                              if (
-                                confirm(
-                                  "Cancel test order #" +
-                                    order.code +
-                                    " and release all its packs?",
+                      {order.refunds?.map((refund, i) => (
+                        <p className="row" key={i}>
+                          Simulated refund · {refund.state}{" "}
+                          <b>{money(order, refund.total)}</b>
+                        </p>
+                      ))}
+                      {order.state === "PaymentSettled" &&
+                        !order.refunds?.length && (
+                          <>
+                            <p>
+                              Reserved. Dispatch requires inspection and buyer
+                              approval.
+                            </p>
+                            <button
+                              className="plain"
+                              onClick={() => {
+                                if (
+                                  confirm(
+                                    "Cancel test order #" +
+                                      order.code +
+                                      " for a full simulated refund and release all its packs?",
+                                  )
                                 )
-                              )
-                                void run("cancel", { code: order.code });
-                            }}
-                          >
-                            Cancel test order
-                          </button>
-                        </>
-                      )}
+                                  void run("cancel", { code: order.code });
+                              }}
+                            >
+                              Cancel test order
+                            </button>
+                          </>
+                        )}
                     </article>
                   ))}
                 </aside>

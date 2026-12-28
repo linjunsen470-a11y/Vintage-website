@@ -13,6 +13,58 @@ const key = disposable || process.env.TEST_SHOP_KEY;
 assert(key && key.length >= 32);
 const skus = ["RTG-HD-18A", "RTG-TR-20DK"];
 
+// Create a native promotion only on disposable loopback Postgres.
+async function promotion(country) {
+  assert(disposable && process.env.LOCAL_ADMIN_ASSERTION);
+  const couponCode = "QA" + randomBytes(6).toString("hex");
+  const response = await fetch(origin + "/admin-api", {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      "cf-access-jwt-assertion": process.env.LOCAL_ADMIN_ASSERTION,
+      origin: "https://vintage-admin.realismthriftglobal.com",
+      "content-type": "application/json",
+      ...(country === "US"
+        ? {}
+        : {
+            "vendure-token":
+              country === "GB" ? "realismthrift-uk" : "realismthrift-eu",
+          }),
+    },
+    body: JSON.stringify({
+      query:
+        "mutation($input: CreatePromotionInput!){createPromotion(input:$input){...on Promotion{id couponCode} ...on ErrorResult{message}}}",
+      variables: {
+        input: {
+          enabled: true,
+          couponCode,
+          conditions: [],
+          actions: [
+            {
+              code: "order_percentage_discount",
+              arguments: [{ name: "discount", value: "10" }],
+            },
+          ],
+          translations: [
+            {
+              languageCode: "en",
+              name: couponCode,
+              description: "Synthetic QA",
+            },
+          ],
+        },
+      },
+    }),
+  });
+  const result = await response.json();
+  assert.equal(
+    result.data?.createPromotion.couponCode,
+    couponCode,
+    JSON.stringify(result),
+  );
+  return couponCode;
+}
+
 async function test() {
   const { default: worker } = await import("../.wrangler/demo/worker.mjs");
   let session;
@@ -95,8 +147,9 @@ async function test() {
       await click("Decrease " + skus[0]);
       await click("Increase " + skus[0]);
       await select("sku", skus[1]);
-      const { cart } = await click("Add to bag and get total");
-      const { postalCode, speed, total, code } = cart;
+      let { cart } = await click("Add to bag and get total");
+      const { postalCode, speed, code } = cart;
+      let total = cart.total;
       const items = skus.map((sku, i) => ({ sku, quantity: 2 - i }));
       const pay = {
         action: "pay",
@@ -141,6 +194,25 @@ async function test() {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       );
+      if (disposable && process.env.LOCAL_ADMIN_ASSERTION) {
+        const coupon = await promotion(countryCode);
+        const amount = Math.round(cart.subtotal / 10);
+        await call(
+          { ...pay, action: "cart", coupon: "missing-" + coupon },
+          409,
+        );
+        const apply = async () => {
+          await page.fill("input[name=coupon]", coupon);
+          return (await click("Apply code")).cart;
+        };
+        assert.deepEqual((await apply()).coupon, { code: coupon, amount });
+        assert.deepEqual((await click("Remove discount")).cart, cart);
+        cart = await apply();
+        assert.equal(cart.total, total - amount);
+        await call(pay, 409);
+        total = cart.total;
+        Object.assign(pay, { total, coupon });
+      }
       await call({ ...pay, total: total + 1 }, 409);
       await call({ ...pay, items: items.slice(1) }, 409);
       const verify = () => call({ action: "verify", code });
@@ -189,6 +261,10 @@ async function test() {
       const cancelled = await verify();
       assert.equal(cancelled.state, "Cancelled");
       assert.equal(cancelled.originalTotal, total);
+      assert.deepEqual(cancelled.coupon, cart.coupon);
+      assert.deepEqual(cancelled.refunds, [{ state: "Settled", total }]);
+      await call({ action: "cancel", code }, 409);
+      await page.getByText("Simulated refund · Settled").first().waitFor();
       assert.deepEqual(cancelled.items, cart.items);
       assert.deepEqual(
         (await call({ action: "status" })).orders.find((o) => o.code === code),
