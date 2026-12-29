@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, Res } from "@nestjs/common";
+import { Body, Controller, HttpCode, Post, Req, Res } from "@nestjs/common";
 import {
   Logger,
   OrderService,
@@ -9,12 +9,111 @@ import {
   VendurePlugin,
   isGraphQlErrorResult,
 } from "@vendure/core";
-import type { Response } from "express";
+import express, { type Request, type Response } from "express";
 import {
   computeOceanpaymentWebhookSign,
   constantTimeEqualHex,
   resolveOceanpaymentTerminal,
 } from "./oceanpayment.crypto";
+
+const OCEANPAYMENT_WEBHOOK_FIELDS = [
+  "account",
+  "terminal",
+  "order_number",
+  "order_currency",
+  "order_amount",
+  "order_notes",
+  "card_number",
+  "payment_id",
+  "payment_authType",
+  "payment_status",
+  "payment_details",
+  "payment_risk",
+  "signValue",
+] as const;
+
+class SettlementRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SettlementRejectedError";
+  }
+}
+
+function unescapeXmlEntities(value: string): string {
+  return value
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+function extractXmlTag(xml: string, tag: string): string {
+  const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "i").exec(xml);
+  if (!match) return "";
+  let inner = match[1].trim();
+  const cdata = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(inner);
+  if (cdata) {
+    return cdata[1].trim();
+  }
+  inner = unescapeXmlEntities(inner);
+  return inner.trim();
+}
+
+function parseXmlFields(xml: string): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const tag of OCEANPAYMENT_WEBHOOK_FIELDS) {
+    fields[tag] = extractXmlTag(xml, tag);
+  }
+  return fields;
+}
+
+export function parseOceanpaymentWebhookBody(
+  rawBody: unknown,
+  contentType = ""
+): Record<string, string> {
+  const lowerType = contentType.toLowerCase();
+
+  if (typeof rawBody === "string") {
+    const trimmed = rawBody.trim();
+    if (!trimmed) return {};
+    if (lowerType.includes("json") || trimmed.startsWith("{")) {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const fields: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        fields[k] = v == null ? "" : String(v);
+      }
+      return fields;
+    }
+    if (lowerType.includes("xml") || trimmed.startsWith("<")) {
+      return parseXmlFields(trimmed);
+    }
+    const params = new URLSearchParams(trimmed);
+    const fields: Record<string, string> = {};
+    for (const [k, v] of params.entries()) {
+      fields[k] = v;
+    }
+    return fields;
+  }
+
+  if (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)) {
+    const obj = rawBody as Record<string, unknown>;
+    const entries = Object.entries(obj);
+    // Express urlencoded parser fallback when raw XML arrives with form-urlencoded header
+    if (entries.length === 1 && entries[0][0].trimStart().startsWith("<")) {
+      const val = entries[0][1] == null ? "" : String(entries[0][1]);
+      const reconstructed = val ? `${entries[0][0]}=${val}` : entries[0][0];
+      return parseXmlFields(reconstructed);
+    }
+    const fields: Record<string, string> = {};
+    for (const [k, v] of entries) {
+      fields[k] = v == null ? "" : String(v);
+    }
+    return fields;
+  }
+
+  return {};
+}
 
 @Controller("webhooks")
 class OceanpaymentWebhookController {
@@ -27,7 +126,8 @@ class OceanpaymentWebhookController {
   @Post("oceanpayment")
   @HttpCode(200)
   async handleWebhook(
-    @Body() payload: Record<string, string | undefined>,
+    @Req() req: Request,
+    @Body() rawBody: unknown,
     @Res() res: Response
   ) {
     if (process.env.OCEANPAYMENT_ENABLED !== "true") {
@@ -39,6 +139,16 @@ class OceanpaymentWebhookController {
     const configuredAccount = process.env.OCEANPAYMENT_ACCOUNT?.trim();
     if (!secureCode || !configuredAccount) {
       res.status(503).send("Oceanpayment webhook is not configured.");
+      return;
+    }
+
+    let payload: Record<string, string>;
+    try {
+      const header = req.headers["content-type"];
+      const contentType = Array.isArray(header) ? header[0] : (header ?? "");
+      payload = parseOceanpaymentWebhookBody(rawBody, contentType);
+    } catch {
+      res.status(400).send("Invalid Oceanpayment webhook body.");
       return;
     }
 
@@ -203,32 +313,37 @@ class OceanpaymentWebhookController {
       }
 
       try {
-        const paymentRepo = this.connection.getRepository(ctx, Payment);
-        // Preserve stable transactionId (OP-<orderCode>) so retries remain resolvable if settlePayment fails
-        targetPayment.metadata = {
-          ...(targetPayment.metadata ?? {}),
-          webhookVerified: true,
-          gatewayPaymentId,
-          verifiedAmountMinor: receivedAmountMinor,
-          verifiedCurrency: orderCurrency,
-          verifiedTerminal: payloadTerminal,
-          verifiedAt: new Date().toISOString(),
-        };
-        await paymentRepo.save(targetPayment);
+        await this.connection.withTransaction(ctx, async (txCtx) => {
+          const paymentRepo = this.connection.getRepository(txCtx, Payment);
+          // Preserve stable transactionId (OP-<orderCode>) so retries remain resolvable if settlePayment fails
+          targetPayment.metadata = {
+            ...(targetPayment.metadata ?? {}),
+            webhookVerified: true,
+            gatewayPaymentId,
+            verifiedAmountMinor: receivedAmountMinor,
+            verifiedCurrency: orderCurrency,
+            verifiedTerminal: payloadTerminal,
+            verifiedAt: new Date().toISOString(),
+          };
+          await paymentRepo.save(targetPayment);
 
-        const settled = await this.orderService.settlePayment(
-          ctx,
-          targetPayment.id
-        );
-        if (isGraphQlErrorResult(settled)) {
+          const settled = await this.orderService.settlePayment(
+            txCtx,
+            targetPayment.id
+          );
+          if (isGraphQlErrorResult(settled)) {
+            throw new SettlementRejectedError(settled.message);
+          }
+        });
+      } catch (err) {
+        if (err instanceof SettlementRejectedError) {
           Logger.error(
-            `Vendure rejected settlePayment for order ${orderNumber}: ${settled.message}`,
+            `Vendure rejected settlePayment for order ${orderNumber}: ${err.message}`,
             "OceanpaymentPlugin"
           );
-          res.status(409).send(`Settlement rejected: ${settled.message}`);
+          res.status(409).send(`Settlement rejected: ${err.message}`);
           return;
         }
-      } catch (err) {
         Logger.error(
           `Failed to settle Oceanpayment order ${orderNumber}: ${
             err instanceof Error ? err.message : String(err)
@@ -248,6 +363,15 @@ class OceanpaymentWebhookController {
 @VendurePlugin({
   imports: [PluginCommonModule],
   controllers: [OceanpaymentWebhookController],
+  configuration: (config) => {
+    config.apiOptions.middleware = config.apiOptions.middleware ?? [];
+    config.apiOptions.middleware.push({
+      route: "/webhooks/oceanpayment",
+      handler: express.text({ type: () => true, limit: "256kb" }),
+      beforeListen: true,
+    });
+    return config;
+  },
   compatibility: "^3.0.0",
 })
 export class OceanpaymentPlugin {}

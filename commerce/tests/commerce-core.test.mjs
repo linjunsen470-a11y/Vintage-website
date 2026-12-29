@@ -437,3 +437,349 @@ test("staging quote uses live channel prices and rounds VAT per Vendure line", a
   assert.equal(quote.taxAmountMinor, 18186);
   assert.equal(quote.grandTotalMinor, 113900);
 });
+
+test("allows InspectionApproved -> AwaitingBuyerApproval for replacement inspection videos", () => {
+  const merged = mergeTransitionDefinitions(
+    defaultOrderProcess.transitions,
+    baleInspectionOrderProcess.transitions
+  );
+  assert.ok(merged.InspectionApproved.to.includes("AwaitingBuyerApproval"));
+});
+
+test("validates zipFreightTaxAdminSchemaSdl, baleInspectionShopSchemaSdl, and baleInspectionAdminSchemaSdl", async () => {
+  const { zipFreightTaxAdminSchemaSdl } = await import(
+    "../dist/plugins/zip-freight-tax/zip-freight-tax.plugin.js"
+  );
+  const { baleInspectionShopSchemaSdl, baleInspectionAdminSchemaSdl } =
+    await import("../dist/plugins/bale-inspection/bale-inspection.plugin.js");
+
+  assert.doesNotThrow(() =>
+    buildSchema(
+      `type Query { _q: String }\ntype Mutation { _m: String }\n${zipFreightTaxAdminSchemaSdl}`
+    )
+  );
+  assert.doesNotThrow(() =>
+    buildSchema(
+      `type Query { _q: String }\ntype Mutation { _m: String }\n${baleInspectionShopSchemaSdl}`
+    )
+  );
+  assert.doesNotThrow(() =>
+    buildSchema(
+      `type Mutation { _m: String }\n${baleInspectionAdminSchemaSdl}`
+    )
+  );
+});
+
+test("parses Oceanpayment XML, CDATA, form-urlencoded, JSON, and urlencoded-XML webhook bodies and registers middleware", async () => {
+  const { parseOceanpaymentWebhookBody, OceanpaymentPlugin } = await import(
+    "../dist/plugins/oceanpayment/oceanpayment.plugin.js"
+  );
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+    <response>
+      <account>123456</account>
+      <terminal><![CDATA[12345601]]></terminal>
+      <order_number>ORD-99</order_number>
+      <order_currency>USD</order_currency>
+      <order_amount>210.00</order_amount>
+      <payment_id>OP-PAY-99</payment_id>
+      <payment_status>1</payment_status>
+      <payment_details><![CDATA[Approved &amp; Verified]]></payment_details>
+      <signValue>ABCD</signValue>
+    </response>`;
+  const parsedXml = parseOceanpaymentWebhookBody(xml, "application/xml");
+  assert.equal(parsedXml.account, "123456");
+  assert.equal(parsedXml.terminal, "12345601");
+  assert.equal(parsedXml.order_number, "ORD-99");
+  assert.equal(parsedXml.payment_details, "Approved &amp; Verified");
+
+  const escapedXml = `<response><payment_details>A &amp; B &lt;ok&gt;</payment_details><order_number>ORD-2</order_number></response>`;
+  assert.equal(
+    parseOceanpaymentWebhookBody(escapedXml, "text/xml").payment_details,
+    "A & B <ok>"
+  );
+
+  const parsedForm = parseOceanpaymentWebhookBody(
+    "account=123456&terminal=12345601&order_number=ORD-3&payment_status=1",
+    "application/x-www-form-urlencoded"
+  );
+  assert.equal(parsedForm.order_number, "ORD-3");
+
+  const parsedJson = parseOceanpaymentWebhookBody(
+    JSON.stringify({ account: "123456", order_number: "ORD-4", payment_status: "1" }),
+    "application/json"
+  );
+  assert.equal(parsedJson.order_number, "ORD-4");
+
+  const parsedFallback = parseOceanpaymentWebhookBody(
+    { "<response><order_number>ORD-5</order_number><payment_status>1</payment_status></response>": "" },
+    "application/x-www-form-urlencoded"
+  );
+  assert.equal(parsedFallback.order_number, "ORD-5");
+
+  const configFn = Reflect.getMetadata("configuration", OceanpaymentPlugin);
+  assert.equal(typeof configFn, "function");
+  const updatedConfig = configFn({ apiOptions: { middleware: [] } });
+  const webhookMw = updatedConfig.apiOptions.middleware.find(
+    (m) => m.route === "/webhooks/oceanpayment"
+  );
+  assert.ok(webhookMw, "Expected /webhooks/oceanpayment middleware registration");
+  assert.equal(webhookMw.beforeListen, true);
+});
+
+test("MarketOverrideStore scopes overrides, toggles enabled markets, and blocks disabled destinations", async () => {
+  const {
+    withMarketOverride,
+    getMarketOverride,
+    isMarketEnabled,
+    setCachedMarketOverride,
+    clearCachedMarketOverrides,
+  } = await import("../dist/plugins/zip-freight-tax/market-override-store.js");
+  const { zipDestinationEligibilityChecker } = await import(
+    "../dist/plugins/zip-freight-tax/zip-shipping.calculator.js"
+  );
+
+  clearCachedMarketOverrides();
+  assert.equal(isMarketEnabled("DE"), true);
+
+  setCachedMarketOverride({
+    code: "de",
+    enabled: false,
+    vat: 18,
+    fx: 0.95,
+    buffer: 2,
+    rates: [],
+  });
+  assert.equal(isMarketEnabled("DE"), false);
+  assert.equal(
+    await zipDestinationEligibilityChecker.check(
+      {},
+      { shippingAddress: { countryCode: "DE", postalCode: "10115" } },
+      [],
+      {}
+    ),
+    false
+  );
+
+  withMarketOverride(
+    {
+      code: "DE",
+      enabled: true,
+      vat: 17.5,
+      fx: 1.01,
+      buffer: 1,
+      rates: [],
+    },
+    () => {
+      assert.equal(isMarketEnabled("DE"), true);
+      assert.equal(getMarketOverride("DE").vat, 17.5);
+      assert.equal(getMarketOverride("DE").fx?.eurPerUsd, 1.01);
+    }
+  );
+
+  assert.equal(isMarketEnabled("DE"), false);
+  clearCachedMarketOverrides();
+});
+
+test("BaleInspectionService transitions order states and emits lifecycle events on attach, approve, and dispute", async () => {
+  const { BaleInspectionService } = await import(
+    "../dist/plugins/bale-inspection/bale-inspection.service.js"
+  );
+  const {
+    BaleInspectionVideoReadyEvent,
+    BaleInspectionApprovedEvent,
+    BaleInspectionDisputedEvent,
+  } = await import("../dist/plugins/bale-inspection/bale-inspection.events.js");
+
+  const records = new Map();
+  let nextId = 1;
+  const order = {
+    id: "101",
+    code: "ORD-101",
+    state: "PaymentSettled",
+    customer: { emailAddress: "buyer@example.invalid" },
+    channels: [{ id: "1", token: "default" }],
+    fulfillments: [],
+    lines: [{ id: "201", quantity: 1, productVariant: { sku: "RTG-HD-18A" } }],
+  };
+  const transitions = [];
+  const published = [];
+
+  const inspectionRepo = {
+    query: async () => [],
+    find: async ({ where }) =>
+      [...records.values()]
+        .filter(
+          (r) =>
+            (!where.orderId || r.orderId === where.orderId) &&
+            (!where.orderLineId || r.orderLineId === where.orderLineId)
+        )
+        .sort((a, b) => b.videoVersion - a.videoVersion),
+    findOne: async ({ where }) => {
+      if (where.tokenHash) {
+        return [...records.values()].find((r) => r.tokenHash === where.tokenHash) ?? null;
+      }
+      return records.get(where.id) ?? null;
+    },
+    create: (data) => ({ ...data }),
+    save: async (rec) => {
+      const id = rec.id ?? String(nextId++);
+      const saved = { ...rec, id };
+      records.set(id, saved);
+      return saved;
+    },
+    createQueryBuilder: () => {
+      let patch = {};
+      let filter = {};
+      const qb = {
+        update: () => qb,
+        set: (p) => {
+          patch = p;
+          return qb;
+        },
+        where: (_sql, f) => {
+          filter = f;
+          return qb;
+        },
+        execute: async () => {
+          let affected = 0;
+          for (const [id, r] of records.entries()) {
+            const matchId = !filter.id || id === filter.id;
+            const matchStatus = !filter.expected || r.status === filter.expected;
+            const matchLine =
+              !filter.orderLineId ||
+              (r.orderId === filter.orderId &&
+                r.orderLineId === filter.orderLineId &&
+                r.status !== filter.superseded);
+            if (matchId && matchStatus && matchLine) {
+              records.set(id, { ...r, ...patch });
+              affected += 1;
+            }
+          }
+          return { affected };
+        },
+      };
+      return qb;
+    },
+  };
+
+  const orderRepo = {
+    findOne: async () => order,
+  };
+
+  const connection = {
+    rawConnection: { getRepository: () => orderRepo },
+    getRepository: (_ctx, entity) =>
+      entity?.name === "Order" ? orderRepo : inspectionRepo,
+    withTransaction: async (ctx, fn) => fn(ctx),
+  };
+  const orderService = {
+    transitionToState: async (_ctx, _orderId, toState) => {
+      transitions.push(`${order.state}->${toState}`);
+      order.state = toState;
+      return order;
+    },
+  };
+  const requestContextService = {
+    create: async (opts) => ({ ...opts }),
+  };
+  const eventBus = {
+    publish: async (event) => {
+      published.push(event);
+    },
+  };
+
+  const service = new BaleInspectionService(
+    connection,
+    orderService,
+    requestContextService,
+    eventBus
+  );
+  service.verifyR2ObjectExists = async () => true;
+
+  // 1. Attach v1 video -> PaymentSettled -> AwaitingInspection -> AwaitingBuyerApproval
+  const v1 = await service.attachVideoVersion(
+    { apiType: "admin" },
+    {
+      orderId: "101",
+      orderCode: "ORD-101",
+      orderLineId: "201",
+      skuCode: "RTG-HD-18A",
+      r2ObjectKey: "inspections/ORD-101/201/v1.mp4",
+      coveredQuantity: 1,
+    }
+  );
+  assert.equal(order.state, "AwaitingBuyerApproval");
+  assert.ok(published.at(-1) instanceof BaleInspectionVideoReadyEvent);
+
+  // 2. Dispute v1 -> InspectionDisputed
+  await service.disputeByToken(
+    { apiType: "shop" },
+    { rawToken: v1.approvalToken, reason: "Show hood print closer" }
+  );
+  assert.equal(order.state, "InspectionDisputed");
+  assert.ok(published.at(-1) instanceof BaleInspectionDisputedEvent);
+
+  // 3. Attach v2 -> AwaitingInspection -> AwaitingBuyerApproval
+  const v2 = await service.attachVideoVersion(
+    { apiType: "admin" },
+    {
+      orderId: "101",
+      orderCode: "ORD-101",
+      orderLineId: "201",
+      skuCode: "RTG-HD-18A",
+      r2ObjectKey: "inspections/ORD-101/201/v2.mp4",
+      coveredQuantity: 1,
+    }
+  );
+  assert.equal(order.state, "AwaitingBuyerApproval");
+
+  // 4. Approve v2 -> InspectionApproved
+  await service.approveByToken(
+    { apiType: "shop" },
+    { rawToken: v2.approvalToken, ip: "203.0.113.10", userAgent: "TestAgent" }
+  );
+  assert.equal(order.state, "InspectionApproved");
+  assert.ok(published.at(-1) instanceof BaleInspectionApprovedEvent);
+  assert.equal(published.at(-1).allLinesApproved, true);
+
+  // 5. Replacing an approved video requires explicit replaceApprovedVideo=true
+  await assert.rejects(
+    () =>
+      service.attachVideoVersion(
+        { apiType: "admin" },
+        {
+          orderId: "101",
+          orderCode: "ORD-101",
+          orderLineId: "201",
+          skuCode: "RTG-HD-18A",
+          r2ObjectKey: "inspections/ORD-101/201/v3.mp4",
+          coveredQuantity: 1,
+        }
+      ),
+    /replaceApprovedVideo/
+  );
+
+  await service.attachVideoVersion(
+    { apiType: "admin" },
+    {
+      orderId: "101",
+      orderCode: "ORD-101",
+      orderLineId: "201",
+      skuCode: "RTG-HD-18A",
+      r2ObjectKey: "inspections/ORD-101/201/v3.mp4",
+      coveredQuantity: 1,
+      replaceApprovedVideo: true,
+    }
+  );
+  assert.equal(order.state, "AwaitingBuyerApproval");
+  assert.deepEqual(transitions, [
+    "PaymentSettled->AwaitingInspection",
+    "AwaitingInspection->AwaitingBuyerApproval",
+    "AwaitingBuyerApproval->InspectionDisputed",
+    "InspectionDisputed->AwaitingInspection",
+    "AwaitingInspection->AwaitingBuyerApproval",
+    "AwaitingBuyerApproval->InspectionApproved",
+    "InspectionApproved->AwaitingBuyerApproval",
+  ]);
+});

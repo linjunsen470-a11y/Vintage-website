@@ -228,7 +228,7 @@ export function resolvePostalCode(
       normalizedPostalCode: formatted,
       isRemote,
       remoteReason: isRemote
-        ? "UK Highlands, Islands, or Northern Ireland extended delivery zone"
+        ? "UK Highlands, Islands, or Northern Ireland extended delivery area"
         : undefined,
     };
   }

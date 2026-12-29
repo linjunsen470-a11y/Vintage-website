@@ -58,7 +58,7 @@ export const baleInspectionOrderProcess: OrderProcess<BaleInspectionOrderState> 
         to: ["AwaitingInspection", "Cancelled"],
       },
       InspectionApproved: {
-        to: ["PartiallyShipped", "Shipped", "Cancelled"],
+        to: ["AwaitingBuyerApproval", "PartiallyShipped", "Shipped", "Cancelled"],
       },
     },
     async onTransitionStart(fromState, toState, data) {

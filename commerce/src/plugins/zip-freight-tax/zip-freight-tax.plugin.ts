@@ -1,6 +1,22 @@
-import { Args, Query, Resolver } from "@nestjs/graphql";
-import { PluginCommonModule, VendurePlugin } from "@vendure/core";
+import { Args, Mutation, Query, Resolver } from "@nestjs/graphql";
+import {
+  Allow,
+  Ctx,
+  Permission,
+  PluginCommonModule,
+  RequestContext,
+  VendurePlugin,
+} from "@vendure/core";
 import gql from "graphql-tag";
+import {
+  getMarketOverride,
+  isMarketEnabled,
+} from "./market-override-store";
+import { MarketShippingRule } from "./market-rule.entity";
+import {
+  MarketRulesService,
+  type UpdateMarketShippingRuleInput,
+} from "./market-rules.service";
 import {
   calculateBaleDeliveryQuote,
   type DeliverySpeed,
@@ -54,7 +70,58 @@ export const zipFreightTaxShopSchemaSdl = `
   }
 `;
 
+export const zipFreightTaxAdminSchemaSdl = `
+  type MarketForwarderRateBand {
+    zone: String!
+    minWeightKg: Float!
+    maxWeightKg: Float!
+    standardUsdCents: Int!
+    expressUsdCents: Int!
+    remoteSurchargeUsdCents: Int!
+    standardTransitLabel: String!
+    expressTransitLabel: String!
+  }
+
+  type MarketShippingRuleView {
+    code: String!
+    name: String!
+    zone: String!
+    currency: String!
+    enabled: Boolean!
+    vatRatePercent: Float!
+    fxRatePerUsd: Float!
+    fxBufferPercent: Float!
+    rates: [MarketForwarderRateBand!]!
+  }
+
+  input MarketRateBandInput {
+    minWeightKg: Float!
+    maxWeightKg: Float!
+    standardUsdCents: Int!
+    expressUsdCents: Int!
+    remoteSurchargeUsdCents: Int!
+  }
+
+  input UpdateMarketShippingRuleInput {
+    code: String!
+    enabled: Boolean!
+    vatRatePercent: Float!
+    fxRatePerUsd: Float!
+    fxBufferPercent: Float!
+    rates: [MarketRateBandInput!]!
+  }
+
+  extend type Query {
+    marketShippingRules: [MarketShippingRuleView!]!
+  }
+
+  extend type Mutation {
+    updateMarketShippingRule(input: UpdateMarketShippingRuleInput!): MarketShippingRuleView!
+  }
+`;
+
 const shopSchemaExtension = gql(zipFreightTaxShopSchemaSdl);
+const adminSchemaExtension = gql(zipFreightTaxAdminSchemaSdl);
 
 @Resolver()
 class ZipFreightTaxShopResolver {
@@ -73,6 +140,11 @@ class ZipFreightTaxShopResolver {
       }>;
     }
   ) {
+    const normalizedCountry = input.countryCode.trim().toUpperCase();
+    if (!isMarketEnabled(normalizedCountry)) {
+      throw new Error(`Shipping quotes are currently disabled for ${normalizedCountry}.`);
+    }
+
     const speed: DeliverySpeed =
       input.speed === "express" ? "express" : "standard";
     const currencyOverride =
@@ -87,12 +159,13 @@ class ZipFreightTaxShopResolver {
       .filter(Boolean);
 
     const quote = calculateBaleDeliveryQuote({
-      countryCode: input.countryCode,
+      countryCode: normalizedCountry,
       postalCode: input.postalCode,
       speed,
       items: input.items,
       currencyOverride,
       usNexusStates: nexusStates,
+      ...getMarketOverride(normalizedCountry),
     });
 
     return {
@@ -124,11 +197,38 @@ class ZipFreightTaxShopResolver {
   }
 }
 
+@Resolver()
+class ZipFreightTaxAdminResolver {
+  constructor(private readonly marketRulesService: MarketRulesService) {}
+
+  @Allow(Permission.ReadSettings)
+  @Query()
+  async marketShippingRules(@Ctx() ctx: RequestContext) {
+    return this.marketRulesService.listRules(ctx);
+  }
+
+  @Allow(Permission.UpdateSettings)
+  @Mutation()
+  async updateMarketShippingRule(
+    @Ctx() ctx: RequestContext,
+    @Args("input") input: UpdateMarketShippingRuleInput
+  ) {
+    return this.marketRulesService.upsertRule(ctx, input);
+  }
+}
+
 @VendurePlugin({
   imports: [PluginCommonModule],
+  entities: [MarketShippingRule],
+  providers: [MarketRulesService],
+  exports: [MarketRulesService],
   shopApiExtensions: {
     schema: shopSchemaExtension,
     resolvers: [ZipFreightTaxShopResolver],
+  },
+  adminApiExtensions: {
+    schema: adminSchemaExtension,
+    resolvers: [ZipFreightTaxAdminResolver],
   },
   compatibility: "^3.0.0",
 })

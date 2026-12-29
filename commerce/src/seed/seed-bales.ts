@@ -36,20 +36,8 @@ import { config } from "../vendure-config";
  * - EU channel (realismthrift-eu): EUR, pricesIncludeTax = true (unified EU EUR VAT-inclusive retail price)
  */
 import previewBales from "./preview-bales.json";
-const INITIAL_BALES = process.env.VINTAGE_PREVIEW === "true" ? previewBales : [
-  { sku: "RTG-HD-18A", slug: "heavyweight-90s-hoodies-trial-18kg", title: "90s Heavyweight Pullover Hoodies (18 kg)", weightKg: 18, minPcs: 28, maxPcs: 34, grade: "Cream / Grade A", baseUsdCents: 21000, stock: 14 },
-  { sku: "RTG-TR-20DK", slug: "double-knee-work-trousers-trial-20kg", title: "Double-Knee & Work Trousers (20 kg)", weightKg: 20, minPcs: 24, maxPcs: 30, grade: "Grade A/B", baseUsdCents: 22500, stock: 11 },
-  { sku: "RTG-MX-15ST", slug: "shop-starter-split-hoodies-trousers-15kg", title: "Starter Split: Hoodies + Work Trousers (15 kg)", weightKg: 15, minPcs: 21, maxPcs: 26, grade: "Grade A", baseUsdCents: 19000, stock: 18 },
-  { sku: "RTG-HD-25Z", slug: "y2k-zip-up-hoodies-style-25kg", title: "Y2K & 90s Full-Zip Hoodies (25 kg)", weightKg: 25, minPcs: 38, maxPcs: 46, grade: "Grade A", baseUsdCents: 28500, stock: 9 },
-  { sku: "RTG-HD-25CL", slug: "collegiate-graphic-hoodies-style-25kg", title: "Collegiate & Athletic Graphic Hoodies (25 kg)", weightKg: 25, minPcs: 38, maxPcs: 45, grade: "Cream / Grade A", baseUsdCents: 29500, stock: 8 },
-  { sku: "RTG-HD-25BK", slug: "blank-boxy-heavy-hoodies-style-25kg", title: "Washed Blank Boxy 450gsm Hoodies (25 kg)", weightKg: 25, minPcs: 36, maxPcs: 44, grade: "Cream / Grade A", baseUsdCents: 27500, stock: 12 },
-  { sku: "RTG-TR-25DN", slug: "90s-loose-baggy-denim-style-25kg", title: "90s Loose & Baggy Indigo Denim (25 kg)", weightKg: 25, minPcs: 32, maxPcs: 38, grade: "Grade A", baseUsdCents: 26500, stock: 10 },
-  { sku: "RTG-TR-25CG", slug: "military-fatigue-cargo-trousers-style-25kg", title: "Military Fatigue & Ripstop Cargos (25 kg)", weightKg: 25, minPcs: 34, maxPcs: 42, grade: "Grade A", baseUsdCents: 27000, stock: 7 },
-  { sku: "RTG-TR-25CD", slug: "wide-wale-corduroy-trousers-style-25kg", title: "Wide-Wale Pleated Corduroy Trousers (25 kg)", weightKg: 25, minPcs: 36, maxPcs: 44, grade: "Cream / Grade A", baseUsdCents: 26000, stock: 9 },
-  { sku: "RTG-HD-45CL", slug: "heavyweight-hoodies-standard-45kg", title: "Heavyweight Vintage Hoodies Bale (45 kg)", weightKg: 45, minPcs: 68, maxPcs: 82, grade: "Grade A", baseUsdCents: 44500, stock: 6 },
-  { sku: "RTG-TR-45WK", slug: "carhartt-style-work-trousers-standard-45kg", title: "Heavy Canvas & Duck Work Trousers (45 kg)", weightKg: 45, minPcs: 54, maxPcs: 66, grade: "Grade A/B", baseUsdCents: 46000, stock: 5 },
-  { sku: "RTG-TR-45DN", slug: "relaxed-vintage-denim-standard-45kg", title: "Relaxed & Carpenter Vintage Denim (45 kg)", weightKg: 45, minPcs: 58, maxPcs: 70, grade: "Grade A", baseUsdCents: 42500, stock: 8 },
-];
+
+const INITIAL_BALES = previewBales;
 
 async function seed() {
   const isProd =

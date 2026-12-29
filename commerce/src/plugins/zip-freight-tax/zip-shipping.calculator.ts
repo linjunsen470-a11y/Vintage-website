@@ -10,7 +10,10 @@ import {
   type DeliverySpeed,
   type SupportedCurrency,
 } from "./rates-and-rules";
-import { overrides } from "../../preview-settings";
+import {
+  getMarketOverride,
+  isMarketEnabled,
+} from "./market-override-store";
 
 /**
  * Checks whether the order's shipping address belongs to one of the 29 supported
@@ -30,6 +33,7 @@ export const zipDestinationEligibilityChecker = new ShippingEligibilityChecker({
     if (!countryCode) return false;
     const market = getMarketByCountry(countryCode);
     if (!market) return false;
+    if (!isMarketEnabled(market.code)) return false;
 
     const postalCode = order.shippingAddress?.postalCode;
     if (!postalCode) {
@@ -105,7 +109,7 @@ export const zipForwarderShippingCalculator = new ShippingCalculator({
       speed,
       items,
       currencyOverride: currency,
-      ...overrides(countryCode),
+      ...getMarketOverride(countryCode),
     });
 
     return {

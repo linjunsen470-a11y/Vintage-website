@@ -168,6 +168,9 @@ export function adminProxy(
         headers,
       },
       (reply) => {
+        if (api && (reply.statusCode === 401 || reply.statusCode === 403)) {
+          session = undefined;
+        }
         res.statusCode = reply.statusCode || 502;
         res.setHeader(
           "Content-Type",
@@ -177,8 +180,10 @@ export function adminProxy(
       },
     );
     upstream.on("error", () => {
-      res.statusCode = 502;
-      res.end();
+      if (!res.headersSent) {
+        res.statusCode = 502;
+        res.end();
+      }
     });
     req.pipe(upstream);
   };

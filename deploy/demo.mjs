@@ -124,7 +124,8 @@ export default {
       } catch {}
       return reply("{}", "application/json", 503);
     }
-    if (/^\/images\/[a-z-]+\.jpg$/.test(p)) return env.ASSETS.fetch(request);
+    if (/^\/(?:images\/[a-z-]+\.jpg|realism\/[a-z-]+\.webp)$/.test(p))
+      return env.ASSETS.fetch(request);
     if (p === "/sample.mp4")
       return reply(
         Uint8Array.from(atob(files[p]), (c) => c.charCodeAt(0)),

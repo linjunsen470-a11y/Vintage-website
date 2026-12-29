@@ -1,11 +1,24 @@
 import { Injectable } from "@nestjs/common";
-import { Order, RequestContext, TransactionalConnection } from "@vendure/core";
+import {
+  EventBus,
+  Order,
+  OrderService,
+  RequestContext,
+  RequestContextService,
+  TransactionalConnection,
+  isGraphQlErrorResult,
+} from "@vendure/core";
 import { AwsClient } from "aws4fetch";
 import crypto from "node:crypto";
 import {
   BaleInspectionRecord,
   INSPECTION_CONSENT_VERSION,
 } from "./bale-inspection.entity";
+import {
+  BaleInspectionApprovedEvent,
+  BaleInspectionDisputedEvent,
+  BaleInspectionVideoReadyEvent,
+} from "./bale-inspection.events";
 
 function sha256Hex(raw: string): string {
   return crypto.createHash("sha256").update(raw, "utf8").digest("hex");
@@ -31,6 +44,7 @@ const INSPECTION_ELIGIBLE_ORDER_STATES = new Set([
   "AwaitingInspection",
   "AwaitingBuyerApproval",
   "InspectionDisputed",
+  "InspectionApproved",
 ]);
 
 /**
@@ -80,7 +94,12 @@ export function evaluateLineApprovalCoverage(
 
 @Injectable()
 export class BaleInspectionService {
-  constructor(private readonly connection: TransactionalConnection) {}
+  constructor(
+    private readonly connection: TransactionalConnection,
+    private readonly orderService: OrderService,
+    private readonly requestContextService: RequestContextService,
+    private readonly eventBus: EventBus
+  ) {}
 
   private getR2Client(): {
     client: AwsClient;
@@ -167,10 +186,44 @@ export class BaleInspectionService {
     return signed.url;
   }
 
+  private async transitionOrderStateOrThrow(
+    txCtx: RequestContext,
+    orderId: Order["id"],
+    toState: Order["state"]
+  ): Promise<Order> {
+    const result = await this.orderService.transitionToState(
+      txCtx,
+      orderId,
+      toState
+    );
+    if (isGraphQlErrorResult(result)) {
+      throw new Error(
+        `Failed to transition order to ${toState}: ${result.message}`
+      );
+    }
+    return result;
+  }
+
+  private async createOrderAdminContext(
+    orderId: string
+  ): Promise<RequestContext> {
+    const orderMeta = await this.connection.rawConnection
+      .getRepository(Order)
+      .findOne({
+        where: { id: orderId as never },
+        relations: ["channels"],
+      });
+    return this.requestContextService.create({
+      apiType: "admin",
+      channelOrToken: orderMeta?.channels?.[0],
+    });
+  }
+
   /**
    * Attaches a verified inspection video version for a paid order line.
    * Validates order state, orderLine ownership, SKU match, coveredQuantity,
-   * R2 key prefix ownership, and R2 object existence before superseding prior versions.
+   * R2 key prefix ownership, and R2 object existence before superseding prior versions
+   * and moving the Vendure Order to AwaitingBuyerApproval in the same transaction.
    */
   async attachVideoVersion(
     ctx: RequestContext,
@@ -185,12 +238,13 @@ export class BaleInspectionService {
       scaleWeightKg?: number;
       verifiedPieceCount?: number;
       warehouseNotes?: string;
+      replaceApprovedVideo?: boolean;
     }
   ): Promise<{ record: BaleInspectionRecord; approvalToken: string }> {
     const orderRepo = this.connection.getRepository(ctx, Order);
     const order = await orderRepo.findOne({
       where: { id: input.orderId as never },
-      relations: ["lines", "lines.productVariant"],
+      relations: ["lines", "lines.productVariant", "fulfillments", "customer"],
     });
     if (!order || order.code !== input.orderCode) {
       throw new Error("Order not found or orderCode mismatch.");
@@ -198,6 +252,16 @@ export class BaleInspectionService {
     if (!INSPECTION_ELIGIBLE_ORDER_STATES.has(order.state)) {
       throw new Error(
         `Order ${order.code} in state "${order.state}" is not eligible for inspection video upload.`
+      );
+    }
+    if (order.fulfillments?.some((f) => f.state !== "Cancelled")) {
+      throw new Error(
+        `Order ${order.code} already has an active fulfillment and cannot accept a new inspection video.`
+      );
+    }
+    if (order.state === "InspectionApproved" && !input.replaceApprovedVideo) {
+      throw new Error(
+        `Order ${order.code} is already approved for shipment. Pass replaceApprovedVideo=true to replace an approved inspection video.`
       );
     }
 
@@ -251,12 +315,37 @@ export class BaleInspectionService {
       );
     }
 
-    return this.connection.withTransaction(ctx, async (txCtx) => {
+    const outcome = await this.connection.withTransaction(ctx, async (txCtx) => {
       const repo = this.connection.getRepository(txCtx, BaleInspectionRecord);
       // Serialize overlapping video replacements for the same order line
       await repo.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
         `bale-inspection:${String(order.id)}:${String(line.id)}`,
       ]);
+
+      const txOrder = await this.connection
+        .getRepository(txCtx, Order)
+        .findOne({
+          where: { id: order.id as never },
+          relations: ["fulfillments", "customer"],
+        });
+      if (!txOrder || !INSPECTION_ELIGIBLE_ORDER_STATES.has(txOrder.state)) {
+        throw new Error(
+          `Order ${order.code} is no longer eligible for inspection video upload.`
+        );
+      }
+      if (txOrder.fulfillments?.some((f) => f.state !== "Cancelled")) {
+        throw new Error(
+          `Order ${order.code} already has an active fulfillment and cannot accept a new inspection video.`
+        );
+      }
+      if (
+        txOrder.state === "InspectionApproved" &&
+        !input.replaceApprovedVideo
+      ) {
+        throw new Error(
+          `Order ${order.code} is already approved for shipment. Pass replaceApprovedVideo=true to replace an approved inspection video.`
+        );
+      }
 
       const existing = await repo.find({
         where: { orderId: String(order.id), orderLineId: String(line.id) },
@@ -303,8 +392,50 @@ export class BaleInspectionService {
       });
 
       const saved = await repo.save(record);
-      return { record: saved, approvalToken };
+
+      let latestOrder = txOrder;
+      if (
+        txOrder.state === "PaymentSettled" ||
+        txOrder.state === "InspectionDisputed"
+      ) {
+        await this.transitionOrderStateOrThrow(
+          txCtx,
+          txOrder.id,
+          "AwaitingInspection"
+        );
+        latestOrder = await this.transitionOrderStateOrThrow(
+          txCtx,
+          txOrder.id,
+          "AwaitingBuyerApproval"
+        );
+      } else if (
+        txOrder.state === "AwaitingInspection" ||
+        txOrder.state === "InspectionApproved"
+      ) {
+        latestOrder = await this.transitionOrderStateOrThrow(
+          txCtx,
+          txOrder.id,
+          "AwaitingBuyerApproval"
+        );
+      }
+
+      if (!latestOrder.customer && order.customer) {
+        latestOrder.customer = order.customer;
+      }
+
+      return { record: saved, approvalToken, order: latestOrder };
     });
+
+    await this.eventBus.publish(
+      new BaleInspectionVideoReadyEvent(
+        ctx,
+        outcome.order,
+        outcome.record,
+        outcome.approvalToken
+      )
+    );
+
+    return { record: outcome.record, approvalToken: outcome.approvalToken };
   }
 
   async findByToken(
@@ -317,7 +448,8 @@ export class BaleInspectionService {
 
   /**
    * Atomically transitions an `awaiting_approval` record to `approved` using a
-   * conditional UPDATE so concurrent video replacement cannot race with sign-off.
+   * per-order advisory lock and conditional UPDATE, and advances the Vendure
+   * Order to `InspectionApproved` once every line has full approved coverage.
    */
   async approveByToken(
     ctx: RequestContext,
@@ -327,82 +459,215 @@ export class BaleInspectionService {
       userAgent: string;
     }
   ): Promise<BaleInspectionRecord> {
-    const repo = this.connection.getRepository(ctx, BaleInspectionRecord);
-    const record = await this.findByToken(ctx, input.rawToken);
-    if (!record) {
+    const initial = await this.findByToken(ctx, input.rawToken);
+    if (!initial) {
       throw new Error("Inspection link not found or expired.");
     }
-    if (record.status === "superseded") {
+    if (initial.status === "superseded") {
       throw new Error(
         "A newer inspection video has been uploaded for this bale. Please review the latest link."
       );
     }
-    if (record.status === "approved") {
-      return record;
+    if (initial.status === "disputed") {
+      throw new Error(
+        "This inspection video has been flagged for reinspection. Wait for a new inspection link."
+      );
+    }
+    if (initial.status === "approved") {
+      return initial;
     }
 
-    const now = new Date();
-    const updateRes = await repo
-      .createQueryBuilder()
-      .update(BaleInspectionRecord)
-      .set({
-        status: "approved",
-        approvedAt: now,
-        approvedIp: input.ip.slice(0, 128),
-        approvedUserAgent: input.userAgent.slice(0, 512),
-        consentCopyVersion: INSPECTION_CONSENT_VERSION,
-      })
-      .where("id = :id AND status = :expected", {
-        id: record.id,
-        expected: "awaiting_approval",
-      })
-      .execute();
+    const adminCtx = await this.createOrderAdminContext(initial.orderId);
+    const result = await this.connection.withTransaction(
+      adminCtx,
+      async (txCtx) => {
+        const repo = this.connection.getRepository(txCtx, BaleInspectionRecord);
+        await repo.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          `bale-inspection-order:${initial.orderId}`,
+        ]);
 
-    if (!updateRes.affected || updateRes.affected !== 1) {
-      throw new Error(
-        "Inspection status changed while confirming (a newer video may have been uploaded). Please reload."
+        const record = await repo.findOne({ where: { id: initial.id } });
+        if (!record) {
+          throw new Error("Inspection link not found or expired.");
+        }
+        if (record.status === "superseded") {
+          throw new Error(
+            "A newer inspection video has been uploaded for this bale. Please review the latest link."
+          );
+        }
+        if (record.status === "disputed") {
+          throw new Error(
+            "This inspection video has been flagged for reinspection. Wait for a new inspection link."
+          );
+        }
+        if (record.status === "approved") {
+          return { record, order: null as Order | null, allLinesApproved: false };
+        }
+
+        const now = new Date();
+        const updateRes = await repo
+          .createQueryBuilder()
+          .update(BaleInspectionRecord)
+          .set({
+            status: "approved",
+            approvedAt: now,
+            approvedIp: input.ip.slice(0, 128),
+            approvedUserAgent: input.userAgent.slice(0, 512),
+            consentCopyVersion: INSPECTION_CONSENT_VERSION,
+          })
+          .where("id = :id AND status = :expected", {
+            id: record.id,
+            expected: "awaiting_approval",
+          })
+          .execute();
+
+        if (!updateRes.affected || updateRes.affected !== 1) {
+          throw new Error(
+            "Inspection status changed while confirming (a newer video may have been uploaded). Please reload."
+          );
+        }
+
+        const refreshed = await repo.findOne({ where: { id: record.id } });
+        if (!refreshed) {
+          throw new Error("Approved inspection record could not be reloaded.");
+        }
+
+        const order = await this.connection
+          .getRepository(txCtx, Order)
+          .findOne({
+            where: { id: record.orderId as never },
+            relations: ["lines", "customer"],
+          });
+        if (!order) {
+          throw new Error("Order associated with inspection link was not found.");
+        }
+
+        const requiredLines = (order.lines ?? []).map((line) => ({
+          lineId: String(line.id),
+          quantity: line.quantity,
+        }));
+        const coverage = await this.areAllOrderLinesApproved(
+          txCtx,
+          String(order.id),
+          requiredLines
+        );
+
+        let updatedOrder = order;
+        if (coverage.allowed && order.state === "AwaitingBuyerApproval") {
+          updatedOrder = await this.transitionOrderStateOrThrow(
+            txCtx,
+            order.id,
+            "InspectionApproved"
+          );
+          if (!updatedOrder.customer && order.customer) {
+            updatedOrder.customer = order.customer;
+          }
+        }
+
+        return {
+          record: refreshed,
+          order: updatedOrder,
+          allLinesApproved: coverage.allowed,
+        };
+      }
+    );
+
+    if (result.order) {
+      await this.eventBus.publish(
+        new BaleInspectionApprovedEvent(
+          adminCtx,
+          result.order,
+          result.record,
+          result.allLinesApproved
+        )
       );
     }
 
-    const refreshed = await repo.findOne({ where: { id: record.id } });
-    if (!refreshed) {
-      throw new Error("Approved inspection record could not be reloaded.");
-    }
-    return refreshed;
+    return result.record;
   }
 
   async disputeByToken(
     ctx: RequestContext,
     input: { rawToken: string; reason: string }
   ): Promise<BaleInspectionRecord> {
-    const repo = this.connection.getRepository(ctx, BaleInspectionRecord);
-    const record = await this.findByToken(ctx, input.rawToken);
-    if (!record || record.status === "superseded") {
+    const initial = await this.findByToken(ctx, input.rawToken);
+    if (!initial || initial.status === "superseded") {
       throw new Error("Inspection link is no longer active.");
     }
 
-    const updateRes = await repo
-      .createQueryBuilder()
-      .update(BaleInspectionRecord)
-      .set({
-        status: "disputed",
-        disputeNotes: input.reason.trim().slice(0, 1000),
-      })
-      .where("id = :id AND status = :expected", {
-        id: record.id,
-        expected: "awaiting_approval",
-      })
-      .execute();
+    const adminCtx = await this.createOrderAdminContext(initial.orderId);
+    const trimmedReason = input.reason.trim().slice(0, 1000);
+    const result = await this.connection.withTransaction(
+      adminCtx,
+      async (txCtx) => {
+        const repo = this.connection.getRepository(txCtx, BaleInspectionRecord);
+        await repo.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          `bale-inspection-order:${initial.orderId}`,
+        ]);
 
-    if (!updateRes.affected || updateRes.affected !== 1) {
-      throw new Error("Inspection link is no longer open for dispute.");
-    }
+        const record = await repo.findOne({ where: { id: initial.id } });
+        if (!record || record.status === "superseded") {
+          throw new Error("Inspection link is no longer active.");
+        }
 
-    const refreshed = await repo.findOne({ where: { id: record.id } });
-    if (!refreshed) {
-      throw new Error("Disputed inspection record could not be reloaded.");
-    }
-    return refreshed;
+        const updateRes = await repo
+          .createQueryBuilder()
+          .update(BaleInspectionRecord)
+          .set({
+            status: "disputed",
+            disputeNotes: trimmedReason,
+          })
+          .where("id = :id AND status = :expected", {
+            id: record.id,
+            expected: "awaiting_approval",
+          })
+          .execute();
+
+        if (!updateRes.affected || updateRes.affected !== 1) {
+          throw new Error("Inspection link is no longer open for dispute.");
+        }
+
+        const refreshed = await repo.findOne({ where: { id: record.id } });
+        if (!refreshed) {
+          throw new Error("Disputed inspection record could not be reloaded.");
+        }
+
+        const order = await this.connection
+          .getRepository(txCtx, Order)
+          .findOne({
+            where: { id: record.orderId as never },
+            relations: ["customer"],
+          });
+        if (!order) {
+          throw new Error("Order associated with inspection link was not found.");
+        }
+
+        let updatedOrder = order;
+        if (order.state === "AwaitingBuyerApproval") {
+          updatedOrder = await this.transitionOrderStateOrThrow(
+            txCtx,
+            order.id,
+            "InspectionDisputed"
+          );
+          if (!updatedOrder.customer && order.customer) {
+            updatedOrder.customer = order.customer;
+          }
+        }
+
+        return { record: refreshed, order: updatedOrder };
+      }
+    );
+
+    await this.eventBus.publish(
+      new BaleInspectionDisputedEvent(
+        adminCtx,
+        result.order,
+        result.record,
+        trimmedReason
+      )
+    );
+
+    return result.record;
   }
 
   /**

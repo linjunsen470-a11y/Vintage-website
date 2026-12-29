@@ -102,7 +102,9 @@ export interface UnboxingEvidenceClip {
   notes: string;
 }
 
-export const WHATSAPP_FACTORY_NUMBER = "8613800138000";
+export const WHATSAPP_FACTORY_NUMBER =
+  (process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "").replace(/\D/g, "") ||
+  "8613800138000";
 
 export function buildWhatsAppUrl(message: string): string {
   if (process.env.NEXT_PUBLIC_READ_ONLY_PREVIEW === "true") return "#preview";

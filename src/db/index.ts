@@ -45,6 +45,7 @@ interface AppCloudflareBindings {
   OCEANPAYMENT_API_URL?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  CF_ACCESS_ALLOWED_EMAILS?: string;
   ALLOW_LOCAL_DEV_BYPASS?: string;
   ALLOW_MOCK_PAYMENTS?: string;
   MOCK_WEBHOOK_SECRET?: string;
@@ -105,6 +106,7 @@ export interface RuntimeEnv {
   OCEANPAYMENT_API_URL: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  CF_ACCESS_ALLOWED_EMAILS?: string;
   ALLOW_LOCAL_DEV_BYPASS?: string;
   ALLOW_MOCK_PAYMENTS?: string;
   MOCK_WEBHOOK_SECRET?: string;
@@ -310,6 +312,7 @@ export async function getCfEnv(): Promise<RuntimeEnv> {
       readStringVar(cfEnv, "OCEANPAYMENT_API_URL") ?? defaultOceanpaymentUrl,
     CF_ACCESS_TEAM_DOMAIN: readStringVar(cfEnv, "CF_ACCESS_TEAM_DOMAIN"),
     CF_ACCESS_AUD: readStringVar(cfEnv, "CF_ACCESS_AUD"),
+    CF_ACCESS_ALLOWED_EMAILS: readStringVar(cfEnv, "CF_ACCESS_ALLOWED_EMAILS"),
     ALLOW_LOCAL_DEV_BYPASS: readStringVar(cfEnv, "ALLOW_LOCAL_DEV_BYPASS"),
     ALLOW_MOCK_PAYMENTS: readStringVar(cfEnv, "ALLOW_MOCK_PAYMENTS"),
     MOCK_WEBHOOK_SECRET: readStringVar(cfEnv, "MOCK_WEBHOOK_SECRET"),

@@ -109,7 +109,17 @@ export async function computeOceanpaymentWebhookSignValue(params: {
 
 function extractXmlTag(xml: string, tag: string): string {
   const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "i").exec(xml);
-  return match ? match[1].trim() : "";
+  if (!match) return "";
+  const inner = match[1].trim();
+  const cdata = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(inner);
+  if (cdata) return cdata[1].trim();
+  return inner
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&")
+    .trim();
 }
 
 /**
@@ -255,21 +265,46 @@ export class OceanpaymentProvider implements PaymentProvider {
 
     const receivedSign = (fields.signValue ?? "").trim().toUpperCase();
     const orderNumber = (fields.order_number ?? "").trim();
+    const payloadAccount = (fields.account ?? "").trim();
+    const payloadTerminal = (fields.terminal ?? "").trim();
+    const orderCurrency = (fields.order_currency ?? "").trim().toUpperCase();
+    const orderAmount = (fields.order_amount ?? "").trim();
 
-    if (!orderNumber || !receivedSign) {
+    if (
+      !orderNumber ||
+      !receivedSign ||
+      !payloadAccount ||
+      !payloadTerminal ||
+      !orderCurrency ||
+      !orderAmount
+    ) {
       return {
         valid: false,
         provider: "oceanpayment",
-        reason: "Missing required order_number or signValue in Oceanpayment callback.",
+        orderNumber: orderNumber || undefined,
+        reason:
+          "Missing required account, terminal, order_number, order_currency, order_amount, or signValue in Oceanpayment callback.",
+      };
+    }
+
+    if (
+      payloadAccount !== this.config.account ||
+      payloadTerminal !== this.config.terminal
+    ) {
+      return {
+        valid: false,
+        provider: "oceanpayment",
+        orderNumber,
+        reason: "Oceanpayment merchant account or terminal mismatch.",
       };
     }
 
     const expectedSign = await computeOceanpaymentWebhookSignValue({
-      account: fields.account || this.config.account,
-      terminal: fields.terminal || this.config.terminal,
+      account: payloadAccount,
+      terminal: payloadTerminal,
       orderNumber,
-      orderCurrency: fields.order_currency || "USD",
-      orderAmount: fields.order_amount || "0.00",
+      orderCurrency,
+      orderAmount,
       orderNotes: fields.order_notes || "",
       cardNumber: fields.card_number || "",
       paymentId: fields.payment_id || "",

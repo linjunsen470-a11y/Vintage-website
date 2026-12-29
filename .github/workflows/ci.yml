@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install root and commerce dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir commerce install --frozen-lockfile
+
+      - name: Verify plugin isolation
+        run: |
+          if grep -rn "preview-" commerce/src/plugins/; then
+            echo "Found forbidden preview- reference inside commerce/src/plugins/"
+            exit 1
+          fi
+
+      - name: Lint and typecheck storefront
+        run: |
+          pnpm lint
+          pnpm typecheck
+
+      - name: Typecheck, build, and test commerce core
+        run: |
+          pnpm --dir commerce run typecheck
+          pnpm --dir commerce run build
+          pnpm --dir commerce test
+
+      - name: Run catalog, pricing, and webhook security checks
+        run: node --test tests/catalog-and-security.mjs
+
+      - name: Build demo bundle and test preview Access boundaries
+        run: |
+          node deploy/build-demo.mjs
+          node --test tests/preview-access.mjs
+
+      - name: Build Cloudflare Worker and run order-flow regression
+        run: |
+          pnpm build:worker
+          pnpm exec wrangler deploy --dry-run --outdir .wrangler/check
+          node tests/order-flow.mjs .wrangler/check/worker.js
