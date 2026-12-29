@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -7,6 +6,7 @@ import {
   TransactionalConnection,
   type RequestContext,
 } from "@vendure/core";
+import { withMarketOverride } from "./plugins/zip-freight-tax/market-override-store";
 import {
   FORWARDER_RATE_TABLE,
   SUPPORTED_MARKETS,
@@ -35,19 +35,9 @@ function defaults(m: CountryMarketConfig) {
 }
 type Settings = ReturnType<typeof defaults>;
 type Rule = Settings & { revision: string; prices: Record<string, number> };
-const scope = new AsyncLocalStorage<Settings>();
 export function withSettings<T>(settings: Settings, fn: () => T) {
   if (!settings.enabled) throw Error();
-  return scope.run(settings, fn);
-}
-export function overrides(code: string) {
-  const rule = scope.getStore();
-  if (!rule || rule.code !== code) return {};
-  return {
-    rates: rule.rates,
-    vat: rule.vat,
-    fx: { gbpPerUsd: rule.fx, eurPerUsd: rule.fx, bufferPercent: rule.buffer },
-  };
+  return withMarketOverride(settings, fn);
 }
 
 function numberIn(n: number, min: number, max: number, precision = 0) {
@@ -77,7 +67,8 @@ export async function markets(
     const [row] = await db
       .getRepository(tx, ProductVariantPrice)
       .query("SELECT settings FROM preview_market WHERE code=$1", [code]);
-    if (row.settings.code !== code) throw Error();
+    if (!row || row.settings?.code !== code)
+      throw Error("Market settings not found");
     return row.settings;
   }
   async function run({ action, rule }: { action: string; rule: Rule }) {

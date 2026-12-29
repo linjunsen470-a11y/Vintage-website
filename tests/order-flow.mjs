@@ -12,9 +12,9 @@ const worker = new Miniflare(convertV4MiniflareOptions({
   d1Databases: ['DB'], r2Buckets: ['MEDIA'],
   bindings: { ALLOW_LOCAL_DEV_BYPASS: 'true', ALLOW_MOCK_PAYMENTS: 'true', PAYMENT_PROVIDER: 'mock' },
 }));
-async function request(path, status, body, method = body ? 'POST' : 'GET') {
+async function request(path, status, body, method = body ? 'POST' : 'GET', extraHeaders = {}) {
   const response = await worker.dispatchFetch('http://localhost/api/' + path, {
-    method, headers: {'content-type': 'application/json'}, body: JSON.stringify(body),
+    method, headers: {'content-type': 'application/json', ...extraHeaders}, body: JSON.stringify(body),
   });
   const result = await response.text();
   assert.equal(response.status, status, path + ' ' + result.slice(0, 240));
@@ -32,7 +32,9 @@ try {
   const catalog = await request('products', 200);
   assert.equal(catalog.count, 12);
   const {slug, stockCount} = catalog.items[0];
-  const edit = (fields, status = 200) => request('admin/products', status, {slug,...fields}, 'PATCH');
+  const edit = (fields, status = 200, headers = {}) => request('admin/products', status, {slug,...fields}, 'PATCH', headers);
+  await edit({stockCount: 1, expectedStockCount: stockCount}, 403, { origin: 'https://evil.example' });
+  await edit({stockCount: 1, expectedStockCount: stockCount}, 403, { 'sec-fetch-site': 'cross-site' });
   await edit({stockCount: 1, expectedStockCount: stockCount});
   const buyer = { productSlug: slug, buyerName: 'Test Buyer', buyerEmail: 'buyer@example.invalid',
     buyerWhatsapp: '+12025550123', shippingAddress: 'Test address', shippingMethod: 'air_ddp', destinationRegion: 'US', destinationCountry: 'US' };

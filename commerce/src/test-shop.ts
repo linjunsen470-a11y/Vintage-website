@@ -76,7 +76,7 @@ export function testShop(
         code: o.couponCodes[0],
         amount:
           items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0) -
-          o.subTotalWithTax,
+          (pricesIncludeTax ? o.subTotalWithTax : o.subTotal),
       });
     return {
       ...(coupon ? { coupon } : {}),

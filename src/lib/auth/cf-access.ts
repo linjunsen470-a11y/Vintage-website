@@ -26,10 +26,46 @@ interface JwtPayload {
   nbf?: number;
   iss?: string;
   sub?: string;
+  type?: string;
 }
 
 interface AccessJwk extends JsonWebKey {
   kid?: string;
+}
+
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+const jwksCache = new Map<string, { keys: AccessJwk[]; fetchedAt: number }>();
+
+export function clearCloudflareAccessJwksCache(): void {
+  jwksCache.clear();
+}
+
+async function fetchAccessJwks(
+  expectedIssuer: string,
+  forceRefresh = false
+): Promise<{ keys: AccessJwk[] } | { error: string }> {
+  const cached = jwksCache.get(expectedIssuer);
+  if (
+    !forceRefresh &&
+    cached &&
+    Date.now() - cached.fetchedAt < JWKS_CACHE_TTL_MS
+  ) {
+    return { keys: cached.keys };
+  }
+
+  const certsResponse = await fetch(`${expectedIssuer}/cdn-cgi/access/certs`, {
+    headers: { Accept: "application/json" },
+  });
+  if (!certsResponse.ok) {
+    return {
+      error: `Unable to load Cloudflare Access JWKS (HTTP ${certsResponse.status}).`,
+    };
+  }
+
+  const jwks = (await certsResponse.json()) as { keys?: AccessJwk[] };
+  const keys = Array.isArray(jwks.keys) ? jwks.keys : [];
+  jwksCache.set(expectedIssuer, { keys, fetchedAt: Date.now() });
+  return { keys };
 }
 
 function base64UrlToUint8Array(segment: string): Uint8Array {
@@ -80,7 +116,10 @@ export async function verifyCloudflareAccessJwt(
   jwt: string,
   teamDomain: string,
   expectedAud: string
-): Promise<{ valid: true; email?: string } | { valid: false; reason: string }> {
+): Promise<
+  | { valid: true; email?: string; type?: string }
+  | { valid: false; reason: string }
+> {
   const cleanDomain = normalizeTeamDomain(teamDomain);
   const trimmedAud = expectedAud.trim();
   if (!cleanDomain || !trimmedAud) {
@@ -107,6 +146,13 @@ export async function verifyCloudflareAccessJwt(
     return {
       valid: false,
       reason: "Unsupported Cloudflare Access JWT signing algorithm.",
+    };
+  }
+
+  if (payload.type !== undefined && payload.type !== "app") {
+    return {
+      valid: false,
+      reason: "Unsupported Cloudflare Access JWT token type.",
     };
   }
 
@@ -150,22 +196,24 @@ export async function verifyCloudflareAccessJwt(
     return { valid: false, reason: "Cloudflare Access audience (AUD) mismatch." };
   }
 
-  // Verify RS256 signature against Cloudflare Zero Trust team JWKS via Web Crypto
+  // Verify RS256 signature against cached Cloudflare Zero Trust team JWKS via Web Crypto
   try {
-    const certsResponse = await fetch(`${expectedIssuer}/cdn-cgi/access/certs`, {
-      headers: { Accept: "application/json" },
-    });
-    if (!certsResponse.ok) {
-      return {
-        valid: false,
-        reason: `Unable to load Cloudflare Access JWKS (HTTP ${certsResponse.status}).`,
-      };
+    let jwksResult = await fetchAccessJwks(expectedIssuer, false);
+    if ("error" in jwksResult) {
+      return { valid: false, reason: jwksResult.error };
     }
 
-    const jwks = (await certsResponse.json()) as { keys?: AccessJwk[] };
-    const candidateKeys = (jwks.keys ?? []).filter(
+    let candidateKeys = jwksResult.keys.filter(
       (k) => !header.kid || k.kid === header.kid
     );
+
+    if (candidateKeys.length === 0 && header.kid) {
+      jwksResult = await fetchAccessJwks(expectedIssuer, true);
+      if ("error" in jwksResult) {
+        return { valid: false, reason: jwksResult.error };
+      }
+      candidateKeys = jwksResult.keys.filter((k) => k.kid === header.kid);
+    }
 
     if (candidateKeys.length === 0) {
       return {
@@ -195,7 +243,7 @@ export async function verifyCloudflareAccessJwt(
           signedData
         );
         if (verified) {
-          return { valid: true, email: payload.email };
+          return { valid: true, email: payload.email, type: payload.type };
         }
       } catch {
         // Try next JWK
@@ -277,6 +325,25 @@ export async function verifyAdminHeaders(
     };
   }
 
+  const allowedEmails = (env.CF_ACCESS_ALLOWED_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (allowedEmails.length > 0) {
+    const normalizedEmail = verification.email?.trim().toLowerCase() ?? "";
+    if (
+      verification.type !== "app" ||
+      !normalizedEmail ||
+      !allowedEmails.includes(normalizedEmail)
+    ) {
+      return {
+        authenticated: false,
+        status: 403,
+        error: "Cloudflare Access identity is not authorized for admin access.",
+      };
+    }
+  }
+
   return {
     authenticated: true,
     email:
@@ -287,24 +354,92 @@ export async function verifyAdminHeaders(
   };
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function getAllowedAdminOrigins(request: Request, siteUrl: string): Set<string> {
+  const origins = new Set<string>([new URL(request.url).origin]);
+  try {
+    origins.add(new URL(siteUrl).origin);
+  } catch {
+    // Ignore malformed NEXT_PUBLIC_SITE_URL
+  }
+  return origins;
+}
+
+function forbiddenResponse(error: string): Response {
+  return new Response(JSON.stringify({ error }), {
+    status: 403,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
 export async function requireAdminAccess(
   request: Request
 ): Promise<
   { ok: true; identity: AdminIdentity } | { ok: false; response: Response }
 > {
   const result = await verifyAdminHeaders(request.headers);
-  if (result.authenticated) {
-    return { ok: true, identity: result };
+  if (!result.authenticated) {
+    return {
+      ok: false,
+      response: new Response(JSON.stringify({ error: result.error }), {
+        status: result.status,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store",
+        },
+      }),
+    };
   }
 
-  return {
-    ok: false,
-    response: new Response(JSON.stringify({ error: result.error }), {
-      status: result.status,
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "private, no-store",
-      },
-    }),
-  };
+  if (MUTATING_METHODS.has(request.method.toUpperCase())) {
+    const fetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+    if (fetchSite === "cross-site") {
+      return {
+        ok: false,
+        response: forbiddenResponse("Cross-site admin request blocked."),
+      };
+    }
+
+    const env = await getCfEnv();
+    const allowedOrigins = getAllowedAdminOrigins(
+      request,
+      env.NEXT_PUBLIC_SITE_URL
+    );
+    const originHeader = request.headers.get("origin")?.trim();
+    if (originHeader) {
+      if (!allowedOrigins.has(originHeader)) {
+        return {
+          ok: false,
+          response: forbiddenResponse("Invalid admin request origin."),
+        };
+      }
+    } else if (
+      result.mode === "cloudflare-access" &&
+      request.headers.get("cookie")
+    ) {
+      const refererHeader = request.headers.get("referer")?.trim();
+      let refererOrigin = "";
+      if (refererHeader) {
+        try {
+          refererOrigin = new URL(refererHeader).origin;
+        } catch {
+          refererOrigin = "";
+        }
+      }
+      if (!refererOrigin || !allowedOrigins.has(refererOrigin)) {
+        return {
+          ok: false,
+          response: forbiddenResponse(
+            "Same-origin header is required for cookie-authenticated admin mutations."
+          ),
+        };
+      }
+    }
+  }
+
+  return { ok: true, identity: result };
 }

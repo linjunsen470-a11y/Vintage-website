@@ -14,7 +14,7 @@ import {
 } from "./bale-inspection.entity";
 import { BaleInspectionService } from "./bale-inspection.service";
 
-const shopSchema = gql`
+export const baleInspectionShopSchemaSdl = `
   type BaleInspectionView {
     orderCode: String!
     skuCode: String!
@@ -39,7 +39,7 @@ const shopSchema = gql`
   }
 `;
 
-const adminSchema = gql`
+export const baleInspectionAdminSchemaSdl = `
   type PresignedVideoUpload {
     url: String!
     objectKey: String!
@@ -73,9 +73,13 @@ const adminSchema = gql`
       scaleWeightKg: Float
       verifiedPieceCount: Int
       warehouseNotes: String
+      replaceApprovedVideo: Boolean
     ): AttachBaleVideoResult!
   }
 `;
+
+const shopSchema = gql(baleInspectionShopSchemaSdl);
+const adminSchema = gql(baleInspectionAdminSchemaSdl);
 
 @Resolver()
 class BaleInspectionShopResolver {
@@ -180,7 +184,8 @@ class BaleInspectionAdminResolver {
     @Args("videoSha256") videoSha256?: string,
     @Args("scaleWeightKg") scaleWeightKg?: number,
     @Args("verifiedPieceCount") verifiedPieceCount?: number,
-    @Args("warehouseNotes") warehouseNotes?: string
+    @Args("warehouseNotes") warehouseNotes?: string,
+    @Args("replaceApprovedVideo") replaceApprovedVideo?: boolean
   ) {
     const { record, approvalToken } = await this.service.attachVideoVersion(
       ctx,
@@ -195,6 +200,7 @@ class BaleInspectionAdminResolver {
         scaleWeightKg,
         verifiedPieceCount,
         warehouseNotes,
+        replaceApprovedVideo,
       }
     );
     return {
